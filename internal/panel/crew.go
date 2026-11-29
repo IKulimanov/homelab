@@ -11,8 +11,11 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode"
+	"unicode/utf8"
 
 	"homelab/internal/docker"
+	"homelab/internal/stacks"
 )
 
 // managed — контейнеры проектов, которыми панели можно управлять.
@@ -112,6 +115,7 @@ type crewCard struct {
 	Name      string
 	Role      string
 	Stack     string
+	Kind      string // категория стека: служебные, свои, внешние
 	Cond      condition
 	Version   string
 	Link      string
@@ -126,11 +130,27 @@ func (c crewCard) CanRestart() bool { return c.Installed && !c.Self && c.Cond.Le
 func (c crewCard) CanStop() bool    { return c.Installed && !c.Self && c.Cond.Running }
 func (c crewCard) CanStart() bool   { return c.Installed && !c.Cond.Running && c.Cond.Level != "warn" }
 
+// crewGroup - секция Экипажа для одной категории стеков.
+type crewGroup struct {
+	Title  string
+	Stacks []string
+	Cards  []crewCard
+}
+
 type crewView struct {
-	Cards   []crewCard
+	Groups  []crewGroup
 	Filter  string
-	Stacks  []string
 	Summary string
+}
+
+// Empty - под фильтром не осталось ни одной карточки.
+func (v crewView) Empty() bool {
+	for _, g := range v.Groups {
+		if len(g.Cards) > 0 {
+			return false
+		}
+	}
+	return true
 }
 
 func (s *Server) crewCards(ctx context.Context) ([]crewCard, error) {
@@ -151,7 +171,7 @@ func (s *Server) crewCards(ctx context.Context) ([]crewCard, error) {
 			res = "…" // замер подгрузит panel.js из /api/crew/stats
 		}
 		cards = append(cards, crewCard{
-			Name: name, Role: cfg.Roles[name], Stack: c.Project(), Cond: conditionOf(c),
+			Name: name, Role: cfg.Roles[name], Stack: c.Project(), Kind: stacks.Kind(c.Project()), Cond: conditionOf(c),
 			Version: v, Link: link, Uptime: uptimeOf(c.Status), Res: res,
 			Missing: s.missing(name + ".env"), Installed: true, Self: name == s.Self,
 		})
@@ -161,7 +181,9 @@ func (s *Server) crewCards(ctx context.Context) ([]crewCard, error) {
 		if have[svc] {
 			continue
 		}
-		card := crewCard{Name: svc, Role: cfg.Roles[svc], Stack: "apps", Version: "—", Uptime: "—", Res: "—", Missing: s.missing(svc + ".env")}
+		stack := s.stackOf(svc)
+		card := crewCard{Name: svc, Role: cfg.Roles[svc], Stack: stack, Kind: stacks.Kind(stack), Version: "—", Uptime: "—",
+			Res: "—", Missing: s.missing(svc + ".env")}
 		if len(card.Missing) > 0 {
 			card.Cond = condition{Text: "ждёт секретов", Level: "warn"}
 		} else {
@@ -169,15 +191,55 @@ func (s *Server) crewCards(ctx context.Context) ([]crewCard, error) {
 		}
 		cards = append(cards, card)
 	}
-	order := map[string]int{"platform": 0, "apps": 1, "media-stack": 2}
 	sort.SliceStable(cards, func(i, j int) bool {
-		oi, oj := order[cards[i].Stack], order[cards[j].Stack]
-		if oi != oj {
-			return oi < oj
+		ki, kj := slices.Index(stacks.Kinds, cards[i].Kind), slices.Index(stacks.Kinds, cards[j].Kind)
+		if ki != kj {
+			return ki < kj
+		}
+		if pi, pj := s.projectRank(cards[i].Stack), s.projectRank(cards[j].Stack); pi != pj {
+			return pi < pj
 		}
 		return cards[i].Name < cards[j].Name
 	})
 	return cards, nil
+}
+
+// projectRank - место стека в s.Projects; стек не из списка идёт после всех.
+func (s *Server) projectRank(stack string) int {
+	if i := slices.Index(s.Projects, stack); i >= 0 {
+		return i
+	}
+	return len(s.Projects)
+}
+
+// crewGroups - по секции на каждую категорию stacks.Kinds: стеки s.Projects этой категории для чипов
+// и карточки под фильтром stack ("" - все). Карточки уже отсортированы crewCards.
+func (s *Server) crewGroups(cards []crewCard, filter string) []crewGroup {
+	groups := make([]crewGroup, len(stacks.Kinds))
+	for i, k := range stacks.Kinds {
+		groups[i].Title = capitalize(k)
+	}
+	for _, p := range s.Projects {
+		i := slices.Index(stacks.Kinds, stacks.Kind(p))
+		groups[i].Stacks = append(groups[i].Stacks, p)
+	}
+	for _, c := range cards {
+		if filter != "" && c.Stack != filter {
+			continue
+		}
+		i := slices.Index(stacks.Kinds, c.Kind)
+		groups[i].Cards = append(groups[i].Cards, c)
+	}
+	return groups
+}
+
+// capitalize - первая буква заглавная; по рунам, потому что категории кириллицей.
+func capitalize(s string) string {
+	r, size := utf8.DecodeRuneInString(s)
+	if r == utf8.RuneError {
+		return s
+	}
+	return string(unicode.ToUpper(r)) + s[size:]
 }
 
 // statsOf — CPU и память работающих контейнеров: имя → «1,5 % · 64 МБ». Каждый замер Docker делает около секунды,
@@ -245,7 +307,8 @@ func (s *Server) crew(w http.ResponseWriter, r *http.Request) {
 		s.render(w, r, "crew", http.StatusBadGateway, page{Title: "Экипаж", Active: "crew", Toast: "Docker не ответил: " + err.Error()})
 		return
 	}
-	v := crewView{Filter: r.URL.Query().Get("stack"), Stacks: []string{"platform", "apps", "media-stack"}}
+	v := crewView{Filter: r.URL.Query().Get("stack")}
+	v.Groups = s.crewGroups(cards, v.Filter)
 	var running, bad, waiting int
 	for _, c := range cards {
 		switch {
@@ -255,9 +318,6 @@ func (s *Server) crew(w http.ResponseWriter, r *http.Request) {
 			bad++
 		case c.Cond.Running:
 			running++
-		}
-		if v.Filter == "" || c.Stack == v.Filter {
-			v.Cards = append(v.Cards, c)
 		}
 	}
 	v.Summary = fmt.Sprintf("%d работают", running)

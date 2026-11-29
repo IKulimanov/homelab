@@ -124,6 +124,36 @@ func (s *Server) exampleServices() []string {
 	return out
 }
 
+// stackOf - стек, в compose которого описан сервис: name из stacks/*/compose.yaml. Нужен карточкам без
+// контейнера: у них нет метки проекта. Не нашли - apps, туда приезжают новые свои сервисы.
+func (s *Server) stackOf(svc string) string {
+	files, _ := filepath.Glob(filepath.Join(s.Paths.Homelab, "stacks", "*", "compose.yaml"))
+	for _, path := range files {
+		data, err := os.ReadFile(path)
+		if err != nil {
+			s.Log.Warn("compose стека не прочитан", "file", path, "err", err)
+			continue
+		}
+		var c struct {
+			Name     string         `yaml:"name"`
+			Services map[string]any `yaml:"services"`
+		}
+		if err := yaml.Unmarshal(data, &c); err != nil {
+			s.Log.Warn("compose стека с ошибкой", "file", path, "err", err)
+			continue
+		}
+		if _, ok := c.Services[svc]; !ok {
+			continue
+		}
+		if c.Name != "" {
+			return c.Name
+		}
+		// Без name compose берёт имя проекта по каталогу.
+		return filepath.Base(filepath.Dir(path))
+	}
+	return "apps"
+}
+
 // tagVar — переменная закреплённой версии сервиса в homelab.env: budget-bot → BUDGET_BOT_TAG.
 func tagVar(svc string) string {
 	return strings.ToUpper(strings.ReplaceAll(svc, "-", "_")) + "_TAG"

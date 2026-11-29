@@ -9,15 +9,18 @@
 {{if $v}}
 <div class="chips">
   <a href="/crew" {{if eq $v.Filter ""}}class="on"{{end}}>все</a>
-  {{range $v.Stacks}}<a href="/crew?stack={{.}}" {{if eq . $v.Filter}}class="on"{{end}}>{{.}}</a>{{end}}
+  {{range $v.Groups}}{{if .Stacks}}<span class="muted small" style="align-self: center">{{.Title}}:</span>
+  {{range .Stacks}}<a href="/crew?stack={{.}}" {{if eq . $v.Filter}}class="on"{{end}}>{{.}}</a>{{end}}{{end}}{{end}}
 </div>
+{{range $v.Groups}}{{if .Cards}}
+<h2>{{.Title}}</h2>
 <section class="grid" style="--min: 320px">
-  {{range $v.Cards}}
+  {{range .Cards}}
   <article class="card crew-card {{if .Cond.Problem}}bad{{else if eq .Cond.Level "warn"}}warn{{end}}">
     <div class="top">
       <div class="stack" style="gap: 4px">
         <h3>{{.Name}}</h3>
-        <span class="muted small">{{if .Role}}{{.Role}} · {{end}}{{.Stack}}</span>
+        <span class="muted small">{{if .Role}}{{.Role}} · {{end}}{{.Stack}} · {{.Kind}}</span>
       </div>
       <span class="badge {{.Cond.Level}}">{{.Cond.Text}}</span>
     </div>
@@ -49,9 +52,9 @@
     </div>
     {{end}}
   </article>
-  {{else}}
-  <div class="empty"><b>Почему бы и не Зойдберг?</b><span class="muted">В этом стеке никого нет.</span></div>
   {{end}}
 </section>
+{{end}}{{end}}
+{{if $v.Empty}}<div class="empty"><b>Почему бы и не Зойдберг?</b><span class="muted">В этом стеке никого нет.</span></div>{{end}}
 {{end}}
 {{end}}

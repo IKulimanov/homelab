@@ -522,3 +522,141 @@ func TestCrewPageDoesNotWaitForStats(t *testing.T) {
 		t.Fatalf("без входа: %d", w.Code)
 	}
 }
+
+const readerCompose = "name: reader\nservices:\n  miniflux:\n    image: miniflux/miniflux\n  miniflux-db:\n    image: postgres:18\n"
+
+func writeStackCompose(t *testing.T, f *fixture, stack, data string) {
+	t.Helper()
+	dir := filepath.Join(f.s.Paths.Homelab, "stacks", stack)
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	write(t, filepath.Join(dir, "compose.yaml"), data)
+}
+
+// addReader подключает стек reader с работающим miniflux; общий newFixture не трогаем:
+// TestCrewPageDoesNotWaitForStats сверяет точный список замеров.
+func addReader(t *testing.T, f *fixture) {
+	t.Helper()
+	writeStackCompose(t, f, "reader", readerCompose)
+	f.s.Projects = append(f.s.Projects, "reader")
+	f.docker.containers = append(f.docker.containers, container("m1", "miniflux", "reader", "running", "Up 1 hour"))
+}
+
+// section - текст страницы от <h2>title</h2> до следующего <h2> или конца; пусто, если заголовка нет.
+func section(body, title string) string {
+	_, rest, ok := strings.Cut(body, "<h2>"+title+"</h2>")
+	if !ok {
+		return ""
+	}
+	if i := strings.Index(rest, "<h2>"); i >= 0 {
+		rest = rest[:i]
+	}
+	return rest
+}
+
+func TestT6_1_StackOfFindsServiceInCompose(t *testing.T) {
+	f := newFixture(t)
+	writeStackCompose(t, f, "reader", readerCompose)
+	if got := f.s.stackOf("miniflux-db"); got != "reader" {
+		t.Fatalf("stackOf(miniflux-db) = %q, нужно reader", got)
+	}
+}
+
+func TestT6_2_StackOfUnknownServiceIsApps(t *testing.T) {
+	f := newFixture(t)
+	writeStackCompose(t, f, "reader", readerCompose)
+	if got := f.s.stackOf("habit-bot"); got != "apps" {
+		t.Fatalf("stackOf(habit-bot) = %q, нужно apps", got)
+	}
+}
+
+func TestT6_3_StackOfSkipsBrokenCompose(t *testing.T) {
+	f := newFixture(t)
+	writeStackCompose(t, f, "broken", "name: [oops\nservices: {{{\n")
+	writeStackCompose(t, f, "reader", readerCompose)
+	if got := f.s.stackOf("miniflux"); got != "reader" {
+		t.Fatalf("stackOf(miniflux) = %q, нужно reader", got)
+	}
+	var warns []string
+	for _, line := range strings.Split(f.logs.String(), "\n") {
+		if strings.Contains(line, "level=WARN") {
+			warns = append(warns, line)
+		}
+	}
+	if len(warns) != 1 || !strings.Contains(warns[0], "broken") {
+		t.Fatalf("предупреждения журнала: %q", warns)
+	}
+}
+
+func TestT6_4_CrewGroupsCardsByKind(t *testing.T) {
+	f := newFixture(t)
+	addReader(t, f)
+	body := f.do(http.MethodGet, "/crew", nil, "", true).Body.String()
+
+	iSys, iOwn, iExt := strings.Index(body, "<h2>Служебные</h2>"), strings.Index(body, "<h2>Свои</h2>"), strings.Index(body, "<h2>Внешние</h2>")
+	if iSys < 0 || iOwn < iSys || iExt < iOwn {
+		t.Fatalf("порядок секций: служебные %d, свои %d, внешние %d", iSys, iOwn, iExt)
+	}
+	for title, names := range map[string][]string{
+		"Служебные": {"panel"}, "Свои": {"budget-bot"}, "Внешние": {"jellyfin", "miniflux"},
+	} {
+		sec := section(body, title)
+		for _, n := range names {
+			if !strings.Contains(sec, "<h3>"+n+"</h3>") {
+				t.Errorf("карточки %s нет в секции %q", n, title)
+			}
+		}
+	}
+	panelCard := section(body, "Служебные")
+	if !strings.Contains(panelCard, "служебные") {
+		t.Errorf("в подписи panel нет категории: %s", panelCard)
+	}
+	if !strings.Contains(body, `href="/crew?stack=reader"`) {
+		t.Error("нет чипа reader")
+	}
+}
+
+func TestT6_5_WaitingCardOfExternalStackGoesToExternal(t *testing.T) {
+	f := newFixture(t)
+	writeStackCompose(t, f, "reader", readerCompose)
+	f.s.Projects = append(f.s.Projects, "reader")
+	write(t, filepath.Join(f.s.Paths.Homelab, "env", "miniflux.env.example"),
+		"# Пароль администратора. Обязателен.\nADMIN_PASSWORD=\n")
+
+	body := f.do(http.MethodGet, "/crew", nil, "", true).Body.String()
+	ext := section(body, "Внешние")
+	_, card, ok := strings.Cut(ext, "<h3>miniflux</h3>")
+	if !ok {
+		t.Fatalf("карточки miniflux нет в секции Внешние:\n%s", body)
+	}
+	card, _, _ = strings.Cut(card, "</article>")
+	for _, want := range []string{"ждёт секретов", "reader", "внешние"} {
+		if !strings.Contains(card, want) {
+			t.Errorf("в карточке miniflux нет %q: %s", want, card)
+		}
+	}
+	if strings.Contains(section(body, "Свои"), "<h3>miniflux</h3>") {
+		t.Error("miniflux попал в Свои")
+	}
+}
+
+func TestT6_6_CrewStackFilterShowsOnlyThatStack(t *testing.T) {
+	f := newFixture(t)
+	addReader(t, f)
+	body := f.do(http.MethodGet, "/crew?stack=reader", nil, "", true).Body.String()
+
+	if !strings.Contains(body, "<h3>miniflux</h3>") {
+		t.Error("нет карточки miniflux")
+	}
+	for _, n := range []string{"budget-bot", "jellyfin"} {
+		if strings.Contains(body, "<h3>"+n+"</h3>") {
+			t.Errorf("карточка %s под фильтром reader", n)
+		}
+	}
+	for _, h := range []string{"<h2>Служебные</h2>", "<h2>Свои</h2>"} {
+		if strings.Contains(body, h) {
+			t.Errorf("под фильтром reader есть секция %s", h)
+		}
+	}
+}
