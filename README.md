@@ -5,16 +5,34 @@
 
 ## Сервисы
 
+Стеки делятся на три раздела, так же их показывают "Экипаж" в панели и `/status` в боте. Служебные и свои
+образы собираем мы, у них есть откат по тегу `sha-...`. Внешние стеки работают на чужих образах, их версии
+задаются в compose-файле стека.
+
+### Служебные: platform
+
 | Сервис | Стек | Что делает | Зависит от | Данные |
 |---|---|---|---|---|
 | `ops-bot` | platform | Бендер: алерты о важном, недельный отчёт, команды в Telegram, [подробно](docs/monitoring.md) | Docker, датчики хоста | `/srv/ops-bot/data` |
 | `llm-gateway` | platform | учёт токенов, лимиты и баланс Gemini, [подробно](docs/llm.md) | Gemini API | `/srv/llm-gateway/data` |
 | `dozzle` | platform | логи всех контейнеров в браузере, `http://<LAN_IP>:8889`, только из дома | Docker | нет |
 | `panel` | platform | веб-панель «Планета Экспресс»: сервисы, логи, секреты, базы, LLM, доставки, `http://<LAN_IP>:8800`, только из дома, [подробно](docs/panel.md) | Docker, `llm-gateway`, `ops-bot` | `/srv/panel/data` |
+
+### Свои: apps
+
+| Сервис | Стек | Что делает | Зависит от | Данные |
+|---|---|---|---|---|
 | `budget-bot` | apps | учёт общих трат | Gemini через шлюз, SQLite | `/srv/budget-bot/data` |
 | `wellbeing-bot` | apps | дневник самочувствия | Gemini через шлюз, SQLite | `/srv/wellbeing-bot/data` |
 | `nutrition-assistant` | apps | учёт питания и веса | Gemini через шлюз, Anthropic, OpenAI, SQLite | `/srv/nutrition-assistant/data` |
+
+### Внешние: media, reader
+
+| Сервис | Стек | Что делает | Зависит от | Данные |
+|---|---|---|---|---|
 | `jellyfin`, `sonarr`, `radarr`, `prowlarr`, `qbittorrent`, `bazarr`, `jellyseerr`, `flaresolverr` | media | медиасервер, [подробно](docs/media.md) | NVIDIA GPU, диск `/data` | `/data` |
+| `miniflux` | reader | читалка RSS, `http://<LAN_IP>:8070`, только из дома, [подробно](docs/reader.md) | `miniflux-db` | нет |
+| `miniflux-db` | reader | PostgreSQL для `miniflux` | нет | `/srv/miniflux-db/data` |
 
 Версии не пишутся здесь, их показывают `/status` и `status.sh`.
 
@@ -44,6 +62,8 @@
   сервер снимает копию базы, ставит новую версию, присылает итог. Сам сервер свои сервисы не обновляет.
 - Цены и лимиты LLM: правка `stacks/platform/config/llm-gateway.yaml`, push и «Обновить сейчас», шлюз подхватит сам.
 - Медиастек: `/update` в боте ставит свежие образы `:latest`. Сам не обновляется.
+- Reader: версии `miniflux` и `postgres` закреплены в `stacks/reader/compose.yaml`. Новая версия - правка файла,
+  push и "Обновить сейчас", копия базы снимается до обновления.
 - Откат: тег в `/srv/secrets/homelab.env`, например `BUDGET_BOT_TAG=sha-2740b45`, и копия базы до обновления —
   [update-rollback.md](docs/update-rollback.md).
 
@@ -61,6 +81,7 @@
 | `/var/lib/homelab` | история обновлений и сводка копий для панели |
 | `/data` | фильмы, сериалы, конфиги медиастека |
 | `/mnt/backup/<сервис>` | копии баз: каждый день в 3:30 и перед каждым обновлением, 30 дней |
+| `/mnt/backup/miniflux` | список фидов Miniflux в OPML: по воскресеньям в 4:00, 30 дней |
 
 ## Документация
 
@@ -73,3 +94,4 @@
 - [update-rollback.md](docs/update-rollback.md) — обновление и откат
 - [backup-restore.md](docs/backup-restore.md) — копии и восстановление
 - [media.md](docs/media.md) — медиастек
+- [reader.md](docs/reader.md) - читалка RSS Miniflux: установка, фиды, восстановление базы

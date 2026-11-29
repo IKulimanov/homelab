@@ -65,7 +65,12 @@ sudo /opt/homelab/scripts/install.sh
   - `homelab-backup.timer` — копии баз в 3:30;
   - `homelab-update.path` — обновление по команде `/update` из служебного бота;
   - `homelab-apply.path` — кнопки панели «Сохранить и применить», откат, «Обновить сейчас» (`update.sh auto`);
-  - `homelab-backup-now.path` — кнопка панели «Заморозить сейчас».
+  - `homelab-backup-now.path` - кнопка панели "Заморозить сейчас";
+  - `homelab-export-opml.timer` - копия списка фидов Miniflux в OPML по воскресеньям в 4:00;
+  - `homelab-check-feeds.timer` - отчёт о фидах Miniflux по воскресеньям в 11:00.
+
+Новый таймер приезжает с `git pull`, но включает его только `install.sh`: после такого обновления запустить
+`sudo /opt/homelab/scripts/install.sh` ещё раз.
 
 Таймеров обновления нет: новые версии ставятся только по кнопке «Обновить сейчас» в панели или `/update` в боте.
 
