@@ -39,23 +39,6 @@ last_run() {
 last_run null null
 trap 'last_run "$(date +%s)" "$?"' EXIT
 
-# fail_once KEY TEXT — сообщить о сбое один раз, пока он не пройдёт. Без этого обрыв интернета
-# давал бы сообщение на каждом прогоне.
-fail_once() {
-  local text=$2 flag="$STATE_DIR/failed-$1"
-  log "ошибка: $text"
-  [[ -e "$flag" ]] && return 0
-  touch "$flag"
-  notify "$text"
-}
-clear_fail() {
-  local flag="$STATE_DIR/failed-$1"
-  if [[ -e "$flag" ]]; then
-    rm -f "$flag"
-    notify "$2"
-  fi
-}
-
 # history STACK SVC FROM TO RESULT REASON TEXT — строка в журнал доставок для панели.
 history() {
   jq -cn --argjson ts "$(date +%s)" --arg stack "$1" --arg svc "$2" --arg from "$3" --arg to "$4" \

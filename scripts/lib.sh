@@ -92,6 +92,23 @@ notify() {
     -d disable_web_page_preview=true || log "не удалось отправить уведомление"
 }
 
+# fail_once KEY TEXT — сообщить о сбое один раз, пока он не пройдёт. Без этого обрыв интернета
+# давал бы сообщение на каждом прогоне.
+fail_once() {
+  local text=$2 flag="$STATE_DIR/failed-$1"
+  log "ошибка: $text"
+  [[ -e "$flag" ]] && return 0
+  touch "$flag"
+  notify "$text"
+}
+clear_fail() {
+  local flag="$STATE_DIR/failed-$1"
+  if [[ -e "$flag" ]]; then
+    rm -f "$flag"
+    notify "$2"
+  fi
+}
+
 # drop_auto_timers — выключить и удалить старые таймеры обновления: «раз в 5 минут» и ночной медиастека.
 # Образы теперь скачиваются только по кнопке: таймеры слали сообщение о каждом сбое сети или реестра.
 # Успех — хотя бы один таймер был и удалён; их описания — в DROPPED_TIMERS.

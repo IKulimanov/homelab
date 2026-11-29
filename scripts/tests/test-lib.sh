@@ -149,6 +149,42 @@ T4_5_every_stack_dir_is_registered_and_reader_is_auto() {
   assert_eq "reader auto $HOMELAB_ENV" "$reader" "строка reader"
 }
 
+# stub_notify - notify подменяется после source: lib.sh задаёт свой. Вызов N пишет $TMP/notify/N.txt и N.event.
+stub_notify() {
+  mkdir -p "$TMP/notify"
+  notify() {
+    local n
+    n=$(find "$TMP/notify" -name '*.txt' | wc -l | tr -d ' ')
+    n=$((n + 1))
+    printf '%s\n' "$1" >"$TMP/notify/$n.txt"
+    printf '%s' "${2:-}" >"$TMP/notify/$n.event"
+  }
+}
+
+notify_count() { find "$TMP/notify" -name '*.txt' | wc -l | tr -d ' '; }
+
+T8_1_fail_once_notifies_once_and_logs_every_time() {
+  load_lib
+  stub_notify
+  local out
+  out=$( { fail_once k "сбой"; fail_once k "сбой"; } 2>&1 )
+  assert_eq 1 "$(notify_count)" "вызовов notify"
+  assert_eq "сбой" "$(cat "$TMP/notify/1.txt")" "текст"
+  assert_eq 2 "$(grep -c 'ошибка: сбой' <<<"$out")" "строк в журнале"
+  assert_file "$STATE_DIR/failed-k"
+}
+
+T8_2_clear_fail_notifies_once_and_removes_flag() {
+  load_lib
+  stub_notify
+  touch "$STATE_DIR/failed-k"
+  clear_fail k "снова работает"
+  clear_fail k "снова работает"
+  assert_eq 1 "$(notify_count)" "вызовов notify"
+  assert_eq "снова работает" "$(cat "$TMP/notify/1.txt")" "текст"
+  assert_no_file "$STATE_DIR/failed-k"
+}
+
 test_case T1_3_postgres_dir_is_db_and_postgres T1_3_postgres_dir_is_db_and_postgres
 test_case T1_4_sqlite_dir_is_db_not_postgres T1_4_sqlite_dir_is_db_not_postgres
 test_case T1_5_empty_or_missing_dir_has_no_db_and_is_silent T1_5_empty_or_missing_dir_has_no_db_and_is_silent
@@ -159,4 +195,6 @@ test_case T4_2_install_reader_twice_keeps_password_and_url T4_2_install_reader_t
 test_case T4_3_install_reader_without_db_env_changes_nothing T4_3_install_reader_without_db_env_changes_nothing
 test_case T4_4_reader_examples_declare_required_keys T4_4_reader_examples_declare_required_keys
 test_case T4_5_every_stack_dir_is_registered_and_reader_is_auto T4_5_every_stack_dir_is_registered_and_reader_is_auto
+test_case T8_1_fail_once_notifies_once_and_logs_every_time T8_1_fail_once_notifies_once_and_logs_every_time
+test_case T8_2_clear_fail_notifies_once_and_removes_flag T8_2_clear_fail_notifies_once_and_removes_flag
 tests_done
