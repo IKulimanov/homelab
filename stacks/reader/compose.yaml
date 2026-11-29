@@ -69,6 +69,9 @@ services:
     # Без LAN_IP - только localhost, открывать через ssh -L 8070:localhost:8070.
     ports:
       - ${LAN_IP:-127.0.0.1}:8070:8080
+      # Для tailscale serve: он проксирует только на 127.0.0.1. Отдельный порт, чтобы не совпасть с первой
+      # строкой, когда LAN_IP не задан. Доступ вне дома - docs/reader.md.
+      - 127.0.0.1:8071:8080
     healthcheck:
       test: ["CMD", "/usr/bin/miniflux", "-healthcheck", "auto"]
       interval: 30s
