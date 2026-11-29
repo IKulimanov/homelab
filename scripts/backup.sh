@@ -1,10 +1,10 @@
 #!/usr/bin/env bash
-# Копия баз SQLite сервиса: все *.db из /srv/<svc>/data.
+# Копия баз сервиса: все SQLite *.db из /srv/<svc>/data или дамп pg_dump, если там каталог PostgreSQL.
 #   backup.sh <svc> [метка]   — один сервис; метка попадает в имя файла (pre-update, manual)
 #   backup.sh --all           — все сервисы, у которых есть базы, и секреты; так запускает homelab-backup.timer
 #   backup.sh secrets         — только секреты: tar каталога /srv/secrets, зашифрованный age ключом AGE_RECIPIENT
 # После каждого запуска пишется /var/lib/homelab/backups.json — список копий для панели (сами копии ей не видны).
-# Копия снимается через sqlite3 .backup: простое копирование файла в режиме WAL даёт битый снимок.
+# Копия SQLite снимается через sqlite3 .backup: простое копирование файла в режиме WAL даёт битый снимок.
 set -euo pipefail
 # shellcheck source=SCRIPTDIR/lib.sh
 source "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/lib.sh"
@@ -42,9 +42,36 @@ backup_db() {
   log "$svc: копия $out.gz"
 }
 
+# backup_pg SVC TAG - дамп PostgreSQL из контейнера SVC. Файлы кластера на ходу копировать нельзя: снимок
+# выйдет несогласованным. Дамп сначала пишется во временный файл, чтобы оборванный не занял место настоящего.
+backup_pg() {
+  local svc=$1 tag=$2 dest out tmp
+  dest="$BACKUP_ROOT/$svc"
+  out="$dest/$svc-$(date +%Y-%m-%d)${tag:+-$tag-$(date +%H%M%S)}.sql.gz"
+  mkdir -p "$dest"
+  tmp=$(mktemp "$dest/.$svc.XXXXXX")
+  # shellcheck disable=SC2016 # переменные раскрывает sh внутри контейнера, из его окружения
+  if ! docker exec "$svc" sh -c 'pg_dump -U "$POSTGRES_USER" -d "$POSTGRES_DB"' | gzip >"$tmp"; then
+    rm -f "$tmp"
+    die "$svc: pg_dump не сработал (контейнер запущен?)"
+  fi
+  # pg_dump пишет эту строку в самом конце: без неё дамп оборван. grep -c читает вход до конца, а grep -q
+  # закрыл бы канал раньше, и pipefail принял бы SIGPIPE у gzip за сбой.
+  if ! gzip -t "$tmp" || ! gzip -dc "$tmp" | grep -c 'PostgreSQL database dump complete' >/dev/null; then
+    rm -f "$tmp"
+    die "$svc: дамп pg_dump не прошёл проверку"
+  fi
+  mv "$tmp" "$out"
+  log "$svc: копия $out"
+}
+
 backup_service() {
   local svc=$1 tag=${2:-} data="$SRV_DIR/$1/data" found=0 db
   [[ -d "$data" ]] || die "$svc: нет каталога $data"
+  if is_postgres "$svc"; then
+    backup_pg "$svc" "$tag"
+    found=1
+  fi
   while IFS= read -r -d '' db; do
     backup_db "$svc" "$db" "$tag"
     found=1
@@ -56,6 +83,9 @@ backup_service() {
 # которые сервис делает сам, а /mnt/backup/legacy не трогается вовсе.
 prune_service() {
   local svc=$1 db name
+  if is_postgres "$svc"; then
+    find "$BACKUP_ROOT/$svc" -maxdepth 1 -name "$svc-20??-??-??*.sql.gz" -mtime "+$KEEP_DAYS" -delete
+  fi
   while IFS= read -r -d '' db; do
     name=$(basename "$db" .db)
     find "$BACKUP_ROOT/$svc" -maxdepth 1 -name "$name-20??-??-??*.db.gz" -mtime "+$KEEP_DAYS" -delete
@@ -90,7 +120,7 @@ write_summary() {
   [[ -d "$BACKUP_ROOT" ]] || return 0
   mkdir -p "$STATE_DIR"
   if ! find "$BACKUP_ROOT" -mindepth 2 -maxdepth 2 -not -path "$BACKUP_ROOT/legacy/*" \
-    \( -name '*.db.gz' -o -name '*.tar.age' \) -printf '%P\t%s\t%T@\n' |
+    \( -name '*.db.gz' -o -name '*.sql.gz' -o -name '*.tar.age' \) -printf '%P\t%s\t%T@\n' |
     jq -R -s -c '[split("\n")[] | select(. != "") | split("\t") |
       {svc: (.[0] | split("/")[0]), file: (.[0] | split("/")[1]), size: (.[1] | tonumber), ts: (.[2] | tonumber | floor)}]
       | sort_by(-.ts)' >"$out.tmp"; then
