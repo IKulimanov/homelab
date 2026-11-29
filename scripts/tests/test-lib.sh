@@ -78,9 +78,85 @@ T1_7_pre_update_dbs_own_sqlite_only_and_ignores_plain_dependency() {
   assert_eq "" "$out"
 }
 
+# reader_secrets - miniflux.env из образца и пустой miniflux-db.env, как после install_service.
+reader_secrets() {
+  cp "$REPO_ROOT/env/miniflux.env.example" "$SECRETS_DIR/miniflux.env"
+  : >"$SECRETS_DIR/miniflux-db.env"
+}
+
+T4_1_install_reader_generates_password_and_database_url() {
+  load_lib
+  reader_secrets
+  install_reader
+  local pw url
+  pw=$(env_get POSTGRES_PASSWORD "$SECRETS_DIR/miniflux-db.env")
+  [[ "$pw" =~ ^[0-9a-f]{48}$ ]] || _fail "пароль не 48 hex-символов: [$pw]"
+  url=$(env_get DATABASE_URL "$SECRETS_DIR/miniflux.env")
+  assert_eq "postgres://miniflux:$pw@miniflux-db/miniflux?sslmode=disable" "$url" "DATABASE_URL"
+  assert_contains "$(<"$SECRETS_DIR/miniflux.env")" "Обязателен" "комментарии образца"
+}
+
+T4_2_install_reader_twice_keeps_password_and_url() {
+  load_lib
+  reader_secrets
+  install_reader
+  local pw1 url1 pw2 url2
+  pw1=$(env_get POSTGRES_PASSWORD "$SECRETS_DIR/miniflux-db.env")
+  url1=$(env_get DATABASE_URL "$SECRETS_DIR/miniflux.env")
+  install_reader
+  pw2=$(env_get POSTGRES_PASSWORD "$SECRETS_DIR/miniflux-db.env")
+  url2=$(env_get DATABASE_URL "$SECRETS_DIR/miniflux.env")
+  [[ -n "$pw1" ]] || _fail "после первого вызова пароль пуст"
+  assert_eq "$pw1" "$pw2" "POSTGRES_PASSWORD"
+  assert_eq "$url1" "$url2" "DATABASE_URL"
+}
+
+T4_3_install_reader_without_db_env_changes_nothing() {
+  load_lib
+  printf '# Обязателен.\nDATABASE_URL=\n' >"$SECRETS_DIR/miniflux.env"
+  cp "$SECRETS_DIR/miniflux.env" "$TMP/before.env"
+  local rc=0
+  install_reader || rc=$?
+  assert_eq 0 "$rc" "код"
+  cmp "$TMP/before.env" "$SECRETS_DIR/miniflux.env" || _fail "miniflux.env изменился"
+  assert_no_file "$SECRETS_DIR/miniflux-db.env"
+}
+
+T4_4_reader_examples_declare_required_keys() {
+  load_lib
+  local out
+  out=$(required_keys "$REPO_ROOT/env/miniflux.env.example" | sort | tr -d '\r' | tr '\n' ' ')
+  assert_eq "ADMIN_PASSWORD ADMIN_USERNAME DATABASE_URL " "$out" "miniflux"
+  out=$(required_keys "$REPO_ROOT/env/miniflux-db.env.example" | tr -d '\r')
+  assert_eq "POSTGRES_PASSWORD" "$out" "miniflux-db"
+  assert_eq "" "$(env_get ADMIN_PASSWORD "$REPO_ROOT/env/miniflux.env.example")" "ADMIN_PASSWORD пуст"
+}
+
+T4_5_every_stack_dir_is_registered_and_reader_is_auto() {
+  load_lib
+  local dir name entry found reader=""
+  for dir in "$REPO_ROOT"/stacks/*/; do
+    name=$(basename "$dir")
+    found=""
+    for entry in "${STACKS[@]}"; do
+      [[ "${entry%% *}" == "$name" ]] && found=$entry
+    done
+    [[ -n "$found" ]] || _fail "stacks/$name нет в STACKS"
+  done
+  for entry in "${STACKS[@]}"; do
+    [[ "${entry%% *}" == reader ]] && reader=$entry
+  done
+  assert_eq "reader auto $HOMELAB_ENV" "$reader" "строка reader"
+}
+
 test_case T1_3_postgres_dir_is_db_and_postgres T1_3_postgres_dir_is_db_and_postgres
 test_case T1_4_sqlite_dir_is_db_not_postgres T1_4_sqlite_dir_is_db_not_postgres
 test_case T1_5_empty_or_missing_dir_has_no_db_and_is_silent T1_5_empty_or_missing_dir_has_no_db_and_is_silent
 test_case T1_6_pre_update_dbs_includes_postgres_dependency T1_6_pre_update_dbs_includes_postgres_dependency
 test_case T1_7_pre_update_dbs_own_sqlite_only_and_ignores_plain_dependency T1_7_pre_update_dbs_own_sqlite_only_and_ignores_plain_dependency
+test_case T4_1_install_reader_generates_password_and_database_url T4_1_install_reader_generates_password_and_database_url
+test_case T4_2_install_reader_twice_keeps_password_and_url T4_2_install_reader_twice_keeps_password_and_url
+test_case T4_3_install_reader_without_db_env_changes_nothing T4_3_install_reader_without_db_env_changes_nothing
+test_case T4_4_reader_examples_declare_required_keys T4_4_reader_examples_declare_required_keys
+test_case T4_5_every_stack_dir_is_registered_and_reader_is_auto T4_5_every_stack_dir_is_registered_and_reader_is_auto
 tests_done

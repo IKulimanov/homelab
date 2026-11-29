@@ -20,6 +20,7 @@ STACKS=(
   "platform auto $HOMELAB_ENV"
   "apps auto $HOMELAB_ENV"
   "media manual $SECRETS_DIR/media.env"
+  "reader auto $HOMELAB_ENV"
 )
 
 log() { printf '%s %s\n' "$(date '+%F %T')" "$*"; }
@@ -245,6 +246,7 @@ install_service() {
       install -d -m 0700 -o "$APP_UID" -g "$APP_UID" "$SRV_DIR/panel/trigger"
       ;;
     nutrition-assistant) install_nutrition ;;
+    miniflux | miniflux-db) install_reader ;;
   esac
   log "$svc: каталоги готовы"
 }
@@ -279,6 +281,19 @@ install_nutrition() {
   if ! setpriv --reuid="$APP_UID" --regid="$APP_UID" --clear-groups test -w "$dir"; then
     log "внимание: пользователь $APP_UID не может писать в $dir. Для CIFS нужны опции uid=$APP_UID,gid=$APP_UID"
   fi
+}
+
+# install_reader — пароль базы Miniflux: генерируется один раз и руками не вводится, как LLM_ADMIN_TOKEN.
+# Нужны оба файла секретов: install_service зовёт её для miniflux и для miniflux-db, второй вызов застаёт оба.
+# Шестнадцатеричный пароль вставляется в DATABASE_URL без экранирования.
+install_reader() {
+  local db_env app_env pw
+  db_env=$(secrets_file miniflux-db)
+  app_env=$(secrets_file miniflux)
+  [[ -e "$db_env" && -e "$app_env" ]] || return 0
+  env_default POSTGRES_PASSWORD "$(openssl rand -hex 24)" "$db_env"
+  pw=$(env_get POSTGRES_PASSWORD "$db_env")
+  env_default DATABASE_URL "postgres://miniflux:${pw}@miniflux-db/miniflux?sslmode=disable" "$app_env"
 }
 
 # llm_key SVC — выдать сервису ключ шлюза. Настоящий ключ Gemini остаётся только у шлюза.

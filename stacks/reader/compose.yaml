@@ -1,0 +1,72 @@
+# Читалка RSS: miniflux (веб-интерфейс и API, http://<LAN_IP>:8070) и его база miniflux-db (PostgreSQL).
+# Образы чужие, версии закреплены здесь: новая версия - правкой этого файла. Обновляет scripts/update.sh.
+# Секреты - /srv/secrets/miniflux.env и miniflux-db.env (правятся в панели), пароль базы пишет install_reader
+# в scripts/lib.sh. Данные базы - /srv/miniflux-db/data, ночная копия - pg_dump в scripts/backup.sh.
+# Установка, импорт OPML и восстановление базы - docs/reader.md.
+name: reader
+
+x-app: &app
+  restart: unless-stopped
+  logging:
+    driver: local
+    options: { max-size: 10m, max-file: "3" }
+  # Общая сеть homelab, как у остальных стеков. Её создаёт install.sh.
+  networks: [homelab]
+
+services:
+  miniflux-db:
+    <<: *app
+    image: postgres:18
+    container_name: miniflux-db
+    # Владелец /srv/miniflux-db/data - пользователь 65532 (install_service), от него же работает PostgreSQL.
+    user: "65532:65532"
+    # Docker по умолчанию ждёт 10 с и убивает процесс; PostgreSQL нужно время на контрольную точку.
+    stop_grace_period: 60s
+    # POSTGRES_PASSWORD. required: false: без файла не падает compose config стека, а update.sh не запустит
+    # сервис, пока в файле не заполнены обязательные ключи.
+    env_file:
+      - path: /srv/secrets/miniflux-db.env
+        required: false
+    environment:
+      POSTGRES_USER: miniflux
+      POSTGRES_DB: miniflux
+    volumes:
+      # postgres:18 держит кластер в /var/lib/postgresql/18/docker: смена версии не смешивает каталоги.
+      - /srv/miniflux-db/data:/var/lib/postgresql
+    healthcheck:
+      test: ["CMD", "pg_isready", "-U", "miniflux"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 30s
+
+  miniflux:
+    <<: *app
+    image: miniflux/miniflux:2.3.5
+    container_name: miniflux
+    # ADMIN_USERNAME, ADMIN_PASSWORD, DATABASE_URL, MINIFLUX_API_KEY.
+    env_file:
+      - path: /srv/secrets/miniflux.env
+        required: false
+    environment:
+      # Схему базы мигрирует miniflux при старте: перед обновлением update.sh снимает копию miniflux-db.
+      RUN_MIGRATIONS: "1"
+      # Создаёт пользователя из ADMIN_USERNAME и ADMIN_PASSWORD, только если его ещё нет.
+      CREATE_ADMIN: "1"
+    depends_on:
+      miniflux-db:
+        condition: service_healthy
+    # Опубликованный порт Docker обходит ufw, поэтому привязка к адресу в домашней сети.
+    # Без LAN_IP - только localhost, открывать через ssh -L 8070:localhost:8070.
+    ports:
+      - ${LAN_IP:-127.0.0.1}:8070:8080
+    healthcheck:
+      test: ["CMD", "/usr/bin/miniflux", "-healthcheck", "auto"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 10s
+
+networks:
+  homelab:
+    external: true
