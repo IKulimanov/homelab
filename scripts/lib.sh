@@ -109,6 +109,21 @@ clear_fail() {
   fi
 }
 
+# deploy_branch_ok - сервер ставит только то, что слито в main: там код прошёл pull request и CI.
+# Если /opt/homelab стоит на другой ветке или без ветки, обновление не запускается.
+DEPLOY_BRANCH=main
+deploy_branch_ok() {
+  local branch
+  branch=$(git -C "$HOMELAB_DIR" symbolic-ref --short -q HEAD 2>/dev/null || true)
+  if [[ "$branch" == "$DEPLOY_BRANCH" ]]; then
+    clear_fail branch "✅ $HOMELAB_DIR снова на ветке $DEPLOY_BRANCH, обновления работают."
+    return 0
+  fi
+  fail_once branch "⛔ Обновление не запущено: $HOMELAB_DIR стоит на ветке '${branch:-без ветки}', а не на $DEPLOY_BRANCH
+👉 На сервере: cd $HOMELAB_DIR && sudo git switch $DEPLOY_BRANCH"
+  return 1
+}
+
 # drop_auto_timers — выключить и удалить старые таймеры обновления: «раз в 5 минут» и ночной медиастека.
 # Образы теперь скачиваются только по кнопке: таймеры слали сообщение о каждом сбое сети или реестра.
 # Успех — хотя бы один таймер был и удалён; их описания — в DROPPED_TIMERS.

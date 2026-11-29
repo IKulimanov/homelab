@@ -283,6 +283,70 @@ T8_5_miniflux_get_with_key_clears_reminder_flag_and_calls_curl() {
   assert_file "$CURL_LOG"
 }
 
+# stub_git_branch - git отвечает на symbolic-ref именем ветки из $TMP/branch; пустой файл - HEAD без ветки.
+stub_git_branch() {
+  printf '%s' "$1" >"$TMP/branch"
+  stub git 'b=$(cat "$TMP/branch"); [ -n "$b" ] || exit 1; printf "%s
+" "$b"'
+}
+
+D1_deploy_from_main_is_allowed_silently() {
+  load_lib
+  stub_notify
+  stub_git_branch main
+  local rc=0
+  deploy_branch_ok || rc=$?
+  assert_eq 0 "$rc" "код на main"
+  assert_eq 0 "$(notify_count)" "вызовов notify"
+}
+
+D2_deploy_from_other_branch_is_refused_and_notified_once() {
+  load_lib
+  stub_notify
+  stub_git_branch feat/x
+  local rc=0
+  deploy_branch_ok || rc=$?
+  assert_eq 1 "$rc" "код на чужой ветке"
+  rc=0
+  deploy_branch_ok || rc=$?
+  assert_eq 1 "$rc" "код при повторе"
+  assert_eq 1 "$(notify_count)" "вызовов notify"
+  assert_contains "$(cat "$TMP/notify/1.txt")" "feat/x"
+  assert_contains "$(cat "$TMP/notify/1.txt")" "main"
+}
+
+D3_detached_head_is_refused() {
+  load_lib
+  stub_notify
+  stub_git_branch ""
+  local rc=0
+  deploy_branch_ok || rc=$?
+  assert_eq 1 "$rc" "код без ветки"
+  assert_eq 1 "$(notify_count)" "вызовов notify"
+}
+
+D4_back_on_main_reports_recovery_once() {
+  load_lib
+  stub_notify
+  stub_git_branch feat/x
+  deploy_branch_ok || true
+  stub_git_branch main
+  local rc=0
+  deploy_branch_ok || rc=$?
+  deploy_branch_ok || rc=$?
+  assert_eq 0 "$rc" "код после возврата на main"
+  assert_eq 2 "$(notify_count)" "вызовов notify: отказ и восстановление"
+}
+
+D5_update_sh_checks_branch_before_git_pull() {
+  load_lib
+  local check pull
+  check=$(grep -n 'deploy_branch_ok' "$REPO_ROOT/scripts/update.sh" | head -1 | cut -d: -f1)
+  pull=$(grep -n 'pull --ff-only' "$REPO_ROOT/scripts/update.sh" | head -1 | cut -d: -f1)
+  [[ -n "$check" ]] || _fail "update.sh не вызывает deploy_branch_ok"
+  [[ "$check" -lt "$pull" ]] || _fail "проверка ветки стоит после git pull: $check >= $pull"
+}
+
 test_case T1_3_postgres_dir_is_db_and_postgres T1_3_postgres_dir_is_db_and_postgres
 test_case T1_4_sqlite_dir_is_db_not_postgres T1_4_sqlite_dir_is_db_not_postgres
 test_case T1_5_empty_or_missing_dir_has_no_db_and_is_silent T1_5_empty_or_missing_dir_has_no_db_and_is_silent
@@ -300,4 +364,9 @@ test_case T8_2_clear_fail_notifies_once_and_removes_flag T8_2_clear_fail_notifie
 test_case T8_3_miniflux_get_without_key_returns_2_reminds_once_and_skips_curl T8_3_miniflux_get_without_key_returns_2_reminds_once_and_skips_curl
 test_case T8_4_miniflux_get_sends_key_in_header_file_not_in_arguments T8_4_miniflux_get_sends_key_in_header_file_not_in_arguments
 test_case T8_5_miniflux_get_with_key_clears_reminder_flag_and_calls_curl T8_5_miniflux_get_with_key_clears_reminder_flag_and_calls_curl
+test_case D1_deploy_from_main_is_allowed_silently D1_deploy_from_main_is_allowed_silently
+test_case D2_deploy_from_other_branch_is_refused_and_notified_once D2_deploy_from_other_branch_is_refused_and_notified_once
+test_case D3_detached_head_is_refused D3_detached_head_is_refused
+test_case D4_back_on_main_reports_recovery_once D4_back_on_main_reports_recovery_once
+test_case D5_update_sh_checks_branch_before_git_pull D5_update_sh_checks_branch_before_git_pull
 tests_done
