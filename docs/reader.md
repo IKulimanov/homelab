@@ -150,6 +150,36 @@ Telegram-канал добавляется в Miniflux адресом `http://rs
 `t.me/<имя>`. Маршруты для других сайтов - в [списке маршрутов RSSHub](https://docs.rsshub.app/routes/). Новый
 фид дописать в [reader/feeds-rsshub.opml](reader/feeds-rsshub.opml) и [reader/sources.md](reader/sources.md).
 
+## Доступ вне дома через Tailscale
+
+Miniflux слушает адрес в домашней сети (`LAN_IP:8070`) и `127.0.0.1:8071`. Наружу ничего не публикуется.
+Вне дома его открывает `tailscale serve`: он принимает HTTPS внутри сети Tailscale и передаёт запросы на
+`127.0.0.1:8071`. На адрес в домашней сети он проксировать не умеет, поэтому в compose есть второй порт.
+
+Tailscale ставится на сам сервер, не в Docker, и в этом репозитории не описан: `install.sh` его не ставит.
+
+1. Завести аккаунт на https://tailscale.com и поставить Tailscale на сервер по инструкции для Ubuntu с
+   https://tailscale.com/download/linux, затем `sudo tailscale up` и вход по ссылке из вывода.
+2. В консоли Tailscale на странице DNS (https://login.tailscale.com/admin/dns) включить MagicDNS и ниже, в разделе
+   "HTTPS Certificates", - "Enable HTTPS". Имя сервера и имя сети Tailscale после этого попадают в публичный
+   журнал сертификатов: в имени сервера не должно быть личного.
+3. На сервере включить прокси. С `--bg` он переживает перезагрузку:
+
+   ```bash
+   sudo tailscale serve --bg 127.0.0.1:8071
+   sudo tailscale serve status
+   ```
+
+   `status` печатает адрес вида `https://<сервер>.<сеть>.ts.net`. По нему Miniflux открывается с любого
+   устройства, где включён Tailscale под тем же аккаунтом.
+4. Поставить Tailscale на телефон и ноутбук, войти тем же аккаунтом. В клиенте (Unread, NetNewsWire) адрес
+   сервера - тот же `https://<сервер>.<сеть>.ts.net`.
+
+Выключить: `sudo tailscale serve --https=443 off`. Дома по-прежнему работает `http://<LAN_IP>:8070`.
+
+Не проверено на сервере: сам `tailscale serve` с Miniflux и вход клиента Unread по адресу `ts.net`. Если Miniflux
+за прокси строит неверные ссылки, ему задают `BASE_URL` в `/srv/secrets/miniflux.env`; сейчас переменная не задана.
+
 ## API-ключ и отчёт о фидах
 
 `check-feeds.sh` и `export-opml.sh` ходят в API Miniflux с ключом `MINIFLUX_API_KEY`.
