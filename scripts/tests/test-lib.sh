@@ -1,5 +1,7 @@
 #!/usr/bin/env bash
 # Тесты scripts/lib.sh.
+# Тела заглушек пишутся в одинарных кавычках намеренно: переменные раскрывает сама заглушка при вызове.
+# shellcheck disable=SC2016
 HERE=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 # shellcheck source=scripts/tests/helpers.sh
 source "$HERE/helpers.sh"

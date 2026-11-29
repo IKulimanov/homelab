@@ -1,5 +1,7 @@
 #!/usr/bin/env bash
 # Тесты scripts/export-opml.sh: /v1/export подменяется заглушкой curl, ответ лежит файлом $API/export.
+# Тела заглушек пишутся в одинарных кавычках намеренно: переменные раскрывает сама заглушка при вызове.
+# shellcheck disable=SC2016
 HERE=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 # shellcheck source=scripts/tests/helpers.sh
 source "$HERE/helpers.sh"
