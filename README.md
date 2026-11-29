@@ -35,6 +35,8 @@
 | `miniflux-db` | reader | PostgreSQL для `miniflux` | нет | `/srv/miniflux-db/data` |
 | `rsshub` | reader | фиды из Telegram-каналов и сайтов без RSS для `miniflux`, порт наружу закрыт, [подробно](docs/reader.md#rsshub) | `rsshub-redis`, t.me, сайты-источники | нет |
 | `rsshub-redis` | reader | кэш `rsshub` в памяти | нет | нет |
+| `letterfeed` | reader | рассылки из отдельного ящика Gmail в фиды для `miniflux`, порт наружу закрыт, [подробно](docs/reader.md#рассылки) | `imap.gmail.com` | `/srv/letterfeed/data` |
+| `letterfeed-ui` | reader | веб-интерфейс `letterfeed`, `http://<LAN_IP>:8072`, только из дома | `letterfeed` | нет |
 
 Версии не пишутся здесь, их показывают `/status` и `status.sh`.
 
@@ -64,7 +66,7 @@
   сервер снимает копию базы, ставит новую версию, присылает итог. Сам сервер свои сервисы не обновляет.
 - Цены и лимиты LLM: правка `stacks/platform/config/llm-gateway.yaml`, push и «Обновить сейчас», шлюз подхватит сам.
 - Медиастек: `/update` в боте ставит свежие образы `:latest`. Сам не обновляется.
-- Reader: версии `miniflux`, `postgres`, `rsshub` и `redis` закреплены в `stacks/reader/compose.yaml`. Новая
+- Reader: версии `miniflux`, `postgres`, `rsshub`, `redis` и `letterfeed` закреплены в `stacks/reader/compose.yaml`. Новая
   версия - правка файла, push и "Обновить сейчас", копия базы снимается до обновления `miniflux`.
 - Откат: тег в `/srv/secrets/homelab.env`, например `BUDGET_BOT_TAG=sha-2740b45`, и копия базы до обновления —
   [update-rollback.md](docs/update-rollback.md).
@@ -96,4 +98,4 @@
 - [update-rollback.md](docs/update-rollback.md) — обновление и откат
 - [backup-restore.md](docs/backup-restore.md) — копии и восстановление
 - [media.md](docs/media.md) — медиастек
-- [reader.md](docs/reader.md) - читалка RSS Miniflux и RSSHub: установка, фиды, восстановление базы
+- [reader.md](docs/reader.md) - читалка RSS Miniflux, RSSHub и рассылки: установка, фиды, восстановление базы

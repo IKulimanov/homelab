@@ -1,0 +1,24 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  Newsletters served by your own LetterFeed. Import only after the three newsletters are created in the
+  LetterFeed UI with these exact "Custom URL" values (docs/reader.md, section "Рассылки").
+  Host http://letterfeed:8000 assumes the compose service is named "letterfeed" and that Miniflux runs with
+  FETCHER_ALLOW_PRIVATE_NETWORKS=1. Not fetched through your own instance yet.
+-->
+<opml version="2.0">
+  <head>
+    <title>home-reader: newsletters via own LetterFeed</title>
+    <dateCreated>Sun, 29 Nov 2026 18:00:00 GMT</dateCreated>
+  </head>
+  <body>
+    <outline text="3. Leadership" title="3. Leadership">
+      <outline type="rss" text="Software Lead Weekly" title="Software Lead Weekly" xmlUrl="http://letterfeed:8000/feeds/software-lead-weekly" htmlUrl="https://softwareleadweekly.com/"/>
+    </outline>
+    <outline text="5. Strategy" title="5. Strategy">
+      <outline type="rss" text="Benedict Evans (еженедельная)" title="Benedict Evans (еженедельная)" xmlUrl="http://letterfeed:8000/feeds/benedict-evans" htmlUrl="https://www.ben-evans.com/newsletter"/>
+    </outline>
+    <outline text="6. Macro" title="6. Macro">
+      <outline type="rss" text="Money Stuff" title="Money Stuff" xmlUrl="http://letterfeed:8000/feeds/money-stuff" htmlUrl="https://www.bloomberg.com/account/newsletters"/>
+    </outline>
+  </body>
+</opml>
