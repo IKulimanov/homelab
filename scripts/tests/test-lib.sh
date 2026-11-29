@@ -172,6 +172,70 @@ T4_7_install_service_miniflux_then_db_fills_password_and_url() {
   assert_eq "postgres://miniflux:$pw@miniflux-db/miniflux?sslmode=disable" "$url" "DATABASE_URL"
 }
 
+# letterfeed_secrets - letterfeed.env из образца, как после install_service.
+letterfeed_secrets() {
+  cp "$REPO_ROOT/env/letterfeed.env.example" "$SECRETS_DIR/letterfeed.env"
+}
+
+N1_install_letterfeed_generates_secret_key() {
+  load_lib
+  letterfeed_secrets
+  install_letterfeed
+  local key
+  key=$(env_get LETTERFEED_SECRET_KEY "$SECRETS_DIR/letterfeed.env")
+  [[ "$key" =~ ^[0-9a-f]{64}$ ]] || _fail "ключ не 64 hex-символа: [$key]"
+  assert_contains "$(<"$SECRETS_DIR/letterfeed.env")" "Обязателен" "комментарии образца"
+  assert_eq "" "$(env_get LETTERFEED_IMAP_PASSWORD "$SECRETS_DIR/letterfeed.env")" "пароль почты не тронут"
+}
+
+N2_install_letterfeed_twice_keeps_secret_key() {
+  load_lib
+  letterfeed_secrets
+  install_letterfeed
+  local key1 key2
+  key1=$(env_get LETTERFEED_SECRET_KEY "$SECRETS_DIR/letterfeed.env")
+  install_letterfeed
+  key2=$(env_get LETTERFEED_SECRET_KEY "$SECRETS_DIR/letterfeed.env")
+  [[ -n "$key1" ]] || _fail "после первого вызова ключ пуст"
+  assert_eq "$key1" "$key2" "LETTERFEED_SECRET_KEY"
+}
+
+N3_install_letterfeed_dies_when_openssl_gives_nothing() {
+  load_lib
+  letterfeed_secrets
+  stub openssl 'exit 0'
+  local rc=0
+  ( install_letterfeed ) >/dev/null 2>&1 || rc=$?
+  [[ "$rc" -ne 0 ]] || _fail "код 0 при пустом выводе openssl"
+  assert_eq "" "$(env_get LETTERFEED_SECRET_KEY "$SECRETS_DIR/letterfeed.env")" "LETTERFEED_SECRET_KEY"
+}
+
+N4_letterfeed_example_declares_required_keys() {
+  load_lib
+  local out key example="$REPO_ROOT/env/letterfeed.env.example"
+  out=$(required_keys "$example" | sort | tr -d '\r' | tr '\n' ' ')
+  assert_eq "LETTERFEED_AUTH_PASSWORD LETTERFEED_AUTH_USERNAME LETTERFEED_IMAP_PASSWORD LETTERFEED_IMAP_USERNAME LETTERFEED_SECRET_KEY " \
+    "$out" "letterfeed"
+  # Секреты в образце пусты: иначе сервис запустился бы с чужим значением из репозитория.
+  for key in LETTERFEED_IMAP_USERNAME LETTERFEED_IMAP_PASSWORD LETTERFEED_AUTH_PASSWORD LETTERFEED_SECRET_KEY; do
+    assert_eq "" "$(env_get "$key" "$example" | tr -d '\r')" "$key пуст"
+  done
+}
+
+N5_install_service_letterfeed_fills_only_secret_key() {
+  load_lib
+  stub_install
+  install_service letterfeed >/dev/null
+  local key missing
+  key=$(env_get LETTERFEED_SECRET_KEY "$SECRETS_DIR/letterfeed.env")
+  [[ "$key" =~ ^[0-9a-f]{64}$ ]] || _fail "ключ не 64 hex-символа: [$key]"
+  [[ -d "$SRV_DIR/letterfeed/data" ]] || _fail "нет каталога данных"
+  # Ящик и пароли вписывает человек: до этого launch_new сервис не запускает.
+  # missing_keys добавляет и пустые ключи общего homelab.env: здесь важны только ключи сервиса.
+  missing=$(missing_keys letterfeed | grep '^LETTERFEED_' | sort | tr '\n' ' ')
+  assert_eq "LETTERFEED_AUTH_PASSWORD LETTERFEED_IMAP_PASSWORD LETTERFEED_IMAP_USERNAME " "$missing" "пустые ключи"
+}
+
 T4_5_every_stack_dir_is_registered_and_reader_is_auto() {
   load_lib
   local dir name entry found reader=""
@@ -360,6 +424,11 @@ test_case T4_4_reader_examples_declare_required_keys T4_4_reader_examples_declar
 test_case T4_5_every_stack_dir_is_registered_and_reader_is_auto T4_5_every_stack_dir_is_registered_and_reader_is_auto
 test_case T4_6_install_reader_dies_when_openssl_gives_nothing T4_6_install_reader_dies_when_openssl_gives_nothing
 test_case T4_7_install_service_miniflux_then_db_fills_password_and_url T4_7_install_service_miniflux_then_db_fills_password_and_url
+test_case N1_install_letterfeed_generates_secret_key N1_install_letterfeed_generates_secret_key
+test_case N2_install_letterfeed_twice_keeps_secret_key N2_install_letterfeed_twice_keeps_secret_key
+test_case N3_install_letterfeed_dies_when_openssl_gives_nothing N3_install_letterfeed_dies_when_openssl_gives_nothing
+test_case N4_letterfeed_example_declares_required_keys N4_letterfeed_example_declares_required_keys
+test_case N5_install_service_letterfeed_fills_only_secret_key N5_install_service_letterfeed_fills_only_secret_key
 test_case T8_1_fail_once_notifies_once_and_logs_every_time T8_1_fail_once_notifies_once_and_logs_every_time
 test_case T8_2_clear_fail_notifies_once_and_removes_flag T8_2_clear_fail_notifies_once_and_removes_flag
 test_case T8_3_miniflux_get_without_key_returns_2_reminds_once_and_skips_curl T8_3_miniflux_get_without_key_returns_2_reminds_once_and_skips_curl

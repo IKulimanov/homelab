@@ -3,8 +3,9 @@
 Miniflux - читалка RSS в стеке `reader`, файл `stacks/reader/compose.yaml`. Веб-интерфейс и API -
 `http://<LAN_IP>:8070`, только из домашней сети; без `LAN_IP` порт слушает только сервер, открыть можно через
 `ssh -L 8070:localhost:8070 <сервер>`. Стек внешний: образы чужие, версии закреплены в compose
-(`miniflux/miniflux:2.3.5`, `postgres:18`, `diygod/rsshub:2026-11-28`, `redis:8.12.0-alpine`), отката по тегу
-в панели нет. Обновляется кнопкой "Обновить сейчас" вместе с `platform` и `apps`.
+(`miniflux/miniflux:2.3.5`, `postgres:18`, `diygod/rsshub:2026-11-28`, `redis:8.12.0-alpine`,
+`letterfeed-backend:0.5.3`, `letterfeed-frontend:0.5.3`), отката по тегу в панели нет. Обновляется кнопкой
+"Обновить сейчас" вместе с `platform` и `apps`.
 
 | Контейнер | Что | Секреты | Данные |
 |---|---|---|---|
@@ -12,12 +13,15 @@ Miniflux - читалка RSS в стеке `reader`, файл `stacks/reader/co
 | `miniflux-db` | PostgreSQL 18 | `/srv/secrets/miniflux-db.env`: `POSTGRES_PASSWORD` | `/srv/miniflux-db/data` |
 | `rsshub` | фиды из Telegram-каналов и сайтов без RSS, [подробно](#rsshub) | нет | нет |
 | `rsshub-redis` | кэш `rsshub` в памяти | нет | нет |
+| `letterfeed` | рассылки из ящика Gmail в фиды, [подробно](#рассылки) | `/srv/secrets/letterfeed.env`: `LETTERFEED_IMAP_USERNAME`, `LETTERFEED_IMAP_PASSWORD`, `LETTERFEED_AUTH_USERNAME`, `LETTERFEED_AUTH_PASSWORD`, `LETTERFEED_SECRET_KEY` | `/srv/letterfeed/data` |
+| `letterfeed-ui` | веб-интерфейс `letterfeed`, `http://<LAN_IP>:8072` | нет | нет |
 
 По расписанию, время Бишкека:
 
 | Когда | Что | Куда |
 |---|---|---|
 | каждый день в 3:30 и перед обновлением `miniflux` или `miniflux-db` | дамп базы, `backup.sh` | `/mnt/backup/miniflux-db/`, 30 дней |
+| каждый день в 3:30 и перед обновлением `letterfeed` | копия `letterfeed.db`, `backup.sh` | `/mnt/backup/letterfeed/`, 30 дней |
 | воскресенье, 4:00 | список фидов в OPML, `export-opml.sh` | `/mnt/backup/miniflux/feeds-ГГГГ-ММ-ДД.opml`, 30 дней |
 | воскресенье, 11:00 | отчёт о фидах, `check-feeds.sh` | служебный бот |
 
@@ -150,6 +154,116 @@ Telegram-канал добавляется в Miniflux адресом `http://rs
 `t.me/<имя>`. Маршруты для других сайтов - в [списке маршрутов RSSHub](https://docs.rsshub.app/routes/). Новый
 фид дописать в [reader/feeds-rsshub.opml](reader/feeds-rsshub.opml) и [reader/sources.md](reader/sources.md).
 
+## Рассылки
+
+Рассылки без RSS приходят письмами на отдельный ящик Gmail. LetterFeed (`letterfeed`) раз в 15 минут читает ящик
+по IMAP и отдаёт каждую рассылку фидом Atom, Miniflux забирает фид по адресу `http://letterfeed:8000/feeds/<slug>`
+в сети Docker `homelab`. Сервер только ходит наружу: к `imap.gmail.com:993`. Рассылок три: Software Lead Weekly,
+еженедельная Benedict Evans и Money Stuff.
+
+| Настройка | Значение | Где |
+|---|---|---|
+| ящик и пароль приложения | `LETTERFEED_IMAP_USERNAME`, `LETTERFEED_IMAP_PASSWORD` | Сейф, файл `letterfeed.env` |
+| вход в интерфейс `http://<LAN_IP>:8072` | `LETTERFEED_AUTH_USERNAME` (`admin`), `LETTERFEED_AUTH_PASSWORD` | Сейф, файл `letterfeed.env` |
+| ключ подписи сессий | `LETTERFEED_SECRET_KEY`, пишет `install_letterfeed` в `scripts/lib.sh` | Сейф, руками не править |
+| сервер, папка, интервал опроса | `imap.gmail.com`, `INBOX`, 15 минут | `environment` у `letterfeed` в compose |
+| база | `/srv/letterfeed/data/letterfeed.db`: рассылки, письма | копия - `backup.sh`, как у своих сервисов |
+
+Ограничения LetterFeed 0.5.3:
+
+- Фиды отдаются без пароля, даже когда вход в интерфейс включён. Поэтому порт 8000 наружу не опубликован.
+- Мост берёт только непрочитанные письма. Письмо, открытое в Gmail раньше опроса, в фид не попадёт: ящик руками
+  не читать, а открытое письмо пометить непрочитанным.
+- Рассылка узнаётся по точному адресу отправителя из поля "От". Сменился адрес - дописать его рассылке в интерфейсе.
+- Ящик один на весь LetterFeed.
+- Проверка сертификата TLS у `imap.gmail.com` запуском не подтверждена (в LetterFeed открыт
+  [PR #37](https://github.com/LeonMusCoden/LetterFeed/pull/37)). Это ещё одна причина держать для рассылок
+  отдельный ящик без личной почты.
+
+### Ящик Gmail
+
+1. Завести новый аккаунт Google только для рассылок: [accounts.google.com/signup](https://accounts.google.com/signup).
+   Пароль от него на сервер не попадает.
+2. Включить двухэтапную аутентификацию: [myaccount.google.com/security](https://myaccount.google.com/security).
+   Без неё Google не выдаёт пароли приложений.
+3. Создать пароль приложения: [myaccount.google.com/apppasswords](https://myaccount.google.com/apppasswords), имя
+   `letterfeed`. Google показывает 16 букв один раз, четырьмя группами через пробел: в Сейф они идут без пробелов.
+4. В Gmail: Настройки -> "Пересылка и POP/IMAP". Если там есть переключатель "Включить IMAP", включить его.
+5. Подписать ящик на рассылки и подтвердить подписку ссылкой из письма:
+   - Software Lead Weekly - [softwareleadweekly.com](https://softwareleadweekly.com/);
+   - Benedict Evans - [ben-evans.com/newsletter](https://www.ben-evans.com/newsletter);
+   - Money Stuff - [bloomberg.com/account/newsletters](https://www.bloomberg.com/account/newsletters), нужен
+     бесплатный аккаунт Bloomberg на этот же ящик.
+
+### Установка LetterFeed
+
+1. Нажать "Обновить сейчас" в панели или `/update` в боте. `update.sh` создаёт `/srv/letterfeed/data` и
+   `/srv/secrets/letterfeed.env` из образца, генерирует `LETTERFEED_SECRET_KEY` и запускает `letterfeed-ui`.
+   `letterfeed` ждёт секретов: приходят "Установил новый сервис letterfeed-ui" и "Приехал новый сервис letterfeed".
+2. В Сейфе панели, файл `letterfeed.env`: вписать `LETTERFEED_IMAP_USERNAME` (адрес ящика целиком),
+   `LETTERFEED_IMAP_PASSWORD` (пароль приложения без пробелов) и `LETTERFEED_AUTH_PASSWORD` (новый пароль для
+   входа в интерфейс), "Сохранить и применить". Приходит "Установил новый сервис letterfeed".
+3. Проверить на сервере:
+
+   ```bash
+   docker inspect -f '{{.Name}} {{.State.Health.Status}}' letterfeed letterfeed-ui
+   docker logs --tail 30 letterfeed
+   sudo ls -ln /srv/letterfeed/data
+   ```
+
+   Оба контейнера `healthy`, в логе нет ошибок входа IMAP, в каталоге данных лежит `letterfeed.db`.
+4. Открыть `http://<LAN_IP>:8072` и войти как `admin` с паролем из `LETTERFEED_AUTH_PASSWORD`.
+
+### Рассылки в LetterFeed и фиды в Miniflux
+
+1. Дождаться первого письма каждой рассылки (хватит письма с подтверждением подписки) и посмотреть в Gmail адрес
+   отправителя. Письмо после этого пометить непрочитанным.
+2. В интерфейсе LetterFeed добавить три рассылки. "Newsletter Name" - название, "Email Addresses" - адрес
+   отправителя, "Custom URL" - slug из таблицы:
+
+   | Рассылка | Custom URL | Папка в Miniflux |
+   |---|---|---|
+   | Software Lead Weekly | `software-lead-weekly` | 3. Leadership |
+   | Benedict Evans (еженедельная) | `benedict-evans` | 5. Strategy |
+   | Money Stuff | `money-stuff` | 6. Macro |
+
+3. Нажать "Process Now", чтобы не ждать 15 минут, и проверить фид на сервере:
+
+   ```bash
+   docker exec letterfeed python -c "import urllib.request as u; print(u.urlopen('http://127.0.0.1:8000/feeds/money-stuff').read(300))"
+   ```
+
+   Команда печатает начало XML с `<feed`. Записей в фиде нет, пока от отправителя не пришло непрочитанное письмо.
+4. Импортировать [reader/feeds-newsletters.opml](reader/feeds-newsletters.opml) на странице
+   `http://<LAN_IP>:8070/import`: 3 фида в папках из таблицы. Файл взять из клона репозитория на своей машине.
+5. Открыть `http://<LAN_IP>:8070/feeds`: у трёх новых фидов нет ошибок. Открыть одну запись: у записей LetterFeed
+   нет ссылки на оригинал ([issue #19](https://github.com/LeonMusCoden/LetterFeed/issues/19)), с Miniflux 2.3.5 это
+   не проверялось. Если Miniflux записи не принимает или склеивает - это повод для отдельной задачи.
+
+Новая рассылка: подписать ящик, добавить её в интерфейсе LetterFeed со своим slug, добавить в Miniflux фид
+`http://letterfeed:8000/feeds/<slug>`, дописать в [reader/feeds-newsletters.opml](reader/feeds-newsletters.opml) и
+[reader/sources.md](reader/sources.md).
+
+### Если рассылка не приходит
+
+| Признак | Причина | Что делать |
+|---|---|---|
+| в логе `letterfeed` ошибка входа IMAP (`AUTHENTICATIONFAILED`) | неверный адрес или пароль приложения, пароль с пробелами, пароль отозван | создать новый пароль приложения и сохранить в Сейфе |
+| вход в интерфейс отвечает ошибкой 500 | пуст `LETTERFEED_SECRET_KEY` | вписать в Сейф вывод `openssl rand -hex 32` |
+| письмо в ящике есть, записи в фиде нет | письмо прочитано, или адрес отправителя не совпал с рассылкой | пометить непрочитанным; сверить адрес в интерфейсе, "Process Now" |
+| новых записей нет ни в одном фиде, в логе нет строк об опросе | опрос почты завис ([PR #38](https://github.com/LeonMusCoden/LetterFeed/pull/38)) | `docker restart letterfeed` |
+| Miniflux: `no such host` или `connection refused` | `letterfeed` не запущен | `docker ps -a --filter name=letterfeed`, `docker logs --tail 50 letterfeed` |
+| `Permission denied` на `/data` в логе `letterfeed` | контейнер не смог писать в каталог данных | `sudo ls -ln /srv/letterfeed`; запуск на сервере ещё не проверялся, разбирать отдельной задачей |
+
+Отчёт `check-feeds.sh` считает фид рассылки молчащим через 30 дней без записей, как обычный фид.
+
+### Копия и восстановление
+
+`backup.sh` снимает `letterfeed.db` через `sqlite3 .backup`: каждый день в 3:30 и перед обновлением `letterfeed`.
+Копии - `/mnt/backup/letterfeed/letterfeed-ГГГГ-ММ-ДД.db.gz`, восстановление - как у своих сервисов, в
+[backup-restore.md](backup-restore.md). Без копии теряются список рассылок и старые письма в фидах: рассылки
+заводятся в интерфейсе заново, прочитанные записи в Miniflux остаются.
+
 ## Доступ вне дома через Tailscale
 
 Miniflux слушает адрес в домашней сети (`LAN_IP:8070`) и `127.0.0.1:8071`. Наружу ничего не публикуется.
@@ -273,6 +387,10 @@ docker logs -f miniflux
 [Docker Hub](https://hub.docker.com/r/diygod/rsshub/tags). Брать вчерашнюю или более раннюю дату: сегодняшний тег
 двигается до конца суток по UTC. Образы с `chromium-bundled` в имени не нужны: текущим маршрутам браузер не
 требуется. Данных у `rsshub` и `rsshub-redis` нет, копия перед их обновлением не снимается.
+
+У LetterFeed версия одна на два образа: тег у `letterfeed` и `letterfeed-ui` менять вместе, список - в
+[релизах](https://github.com/LeonMusCoden/LetterFeed/releases). Схему `letterfeed.db` мигрирует `letterfeed` при
+старте, копия `pre-update` снимается перед его пересозданием.
 
 Тег `postgres:18` так не меняется: `postgres:19` создаст рядом пустой кластер в `/srv/miniflux-db/data/19`,
 и Miniflux начнёт с пустой базы. Переход на новую основную версию PostgreSQL - через дамп и восстановление,

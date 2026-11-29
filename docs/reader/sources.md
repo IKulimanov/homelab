@@ -6,7 +6,8 @@
 Как забирается:
 - **фид** - RSS или Atom напрямую, адрес в `feeds.opml`;
 - **RSSHub** - через свой RSSHub, адрес в `feeds-rsshub.opml`; при переезде на Feedbin эти источники теряются;
-- **рассылка** - письмо на отдельный ящик, дальше почтовый мост в RSS; ещё не настроено.
+- **рассылка** - письмо на отдельный ящик Gmail, дальше LetterFeed отдаёт фид, адрес в `feeds-newsletters.opml`;
+  установка - [reader.md](../reader.md#рассылки). На сервере ещё не установлено, адреса отправителей не сверены.
 
 ## Новостной слой
 
@@ -27,16 +28,16 @@
 | 2. Backend / JVM | Cloudflare Blog | фид |
 | 2. Backend / JVM | Netflix TechBlog | фид |
 | 3. Leadership | Irrational Exuberance (Will Larson) | фид |
-| 3. Leadership | Software Lead Weekly | рассылка |
+| 3. Leadership | Software Lead Weekly | рассылка, LetterFeed, slug `software-lead-weekly` |
 | 4. Startups / VC | Lenny's Newsletter | фид |
 | 4. Startups / VC | Paul Graham: Essays | фид, неофициальный |
 | 4. Startups / VC | Tomasz Tunguz | фид |
 | 4. Startups / VC | Clouded Judgement | фид |
 | 5. Strategy | Stratechery | фид |
 | 5. Strategy | Benedict Evans: Essays | фид |
-| 5. Strategy | Benedict Evans (еженедельная) | рассылка |
+| 5. Strategy | Benedict Evans (еженедельная) | рассылка, LetterFeed, slug `benedict-evans` |
 | 6. Macro | Noahpinion | фид |
-| 6. Macro | Money Stuff | рассылка |
+| 6. Macro | Money Stuff | рассылка, LetterFeed, slug `money-stuff`; нужен аккаунт Bloomberg |
 | 7. Geopolitics / Deep tech | ChinaTalk | фид |
 | 7. Geopolitics / Deep tech | SemiAnalysis | фид |
 | 8. Central Asia / Telecom | Light Reading | адрес фида не найден |

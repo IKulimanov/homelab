@@ -4,6 +4,8 @@
 # Секреты - /srv/secrets/miniflux.env и miniflux-db.env (правятся в панели), пароль базы пишет install_reader
 # в scripts/lib.sh. Данные базы - /srv/miniflux-db/data, ночная копия - pg_dump в scripts/backup.sh.
 # У rsshub и rsshub-redis нет ни секретов, ни данных на диске: update.sh ставит их без install_service.
+# letterfeed читает отдельный ящик Gmail по IMAP и отдаёт рассылки фидами для miniflux, letterfeed-ui - его
+# веб-интерфейс (http://<LAN_IP>:8072). Секреты - /srv/secrets/letterfeed.env, база SQLite - /srv/letterfeed/data.
 # Установка, импорт OPML и восстановление базы - docs/reader.md.
 name: reader
 
@@ -113,6 +115,66 @@ services:
     # по адресу http://rsshub:1200 в сети homelab.
     healthcheck:
       test: ["CMD", "curl", "-f", "http://localhost:1200/healthz"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 30s
+
+  letterfeed:
+    <<: *app
+    # Версия одна на оба образа LetterFeed: тег у letterfeed и letterfeed-ui менять вместе.
+    image: ghcr.io/leonmuscoden/letterfeed-backend:0.5.3
+    container_name: letterfeed
+    # LETTERFEED_IMAP_USERNAME, LETTERFEED_IMAP_PASSWORD, LETTERFEED_AUTH_USERNAME, LETTERFEED_AUTH_PASSWORD,
+    # LETTERFEED_SECRET_KEY.
+    env_file:
+      - path: /srv/secrets/letterfeed.env
+        required: false
+    environment:
+      # Переменная из окружения важнее значения из базы и закрыта для правки в веб-интерфейсе.
+      LETTERFEED_IMAP_SERVER: imap.gmail.com
+      LETTERFEED_SEARCH_FOLDER: INBOX
+      # Опрос ящика, минуты.
+      LETTERFEED_EMAIL_CHECK_INTERVAL: "15"
+      # Мост берёт только непрочитанные письма: прочитанная пометка не даёт перебирать их на каждом опросе.
+      LETTERFEED_MARK_AS_READ: "true"
+      # Рассылки заводятся руками: иначе фидом стало бы каждое служебное письмо Google.
+      LETTERFEED_AUTO_ADD_NEW_SENDERS: "false"
+      # Адрес в ссылках фида: по нему же фид забирает miniflux.
+      LETTERFEED_APP_BASE_URL: http://letterfeed:8000
+    volumes:
+      # SQLite letterfeed.db: рассылки, письма, настройки. Ночная копия - scripts/backup.sh.
+      - /srv/letterfeed/data:/data
+    # Порт 8000 наружу не публикуется: фиды LetterFeed отдаёт без пароля, даже когда вход в интерфейс включён.
+    # Забирает их только miniflux по адресу http://letterfeed:8000/feeds/<slug> в сети homelab.
+    healthcheck:
+      # В образе нет curl, а python есть всегда: на нём работает сам сервис.
+      test: ["CMD", "python", "-c",
+             "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health', timeout=5)"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 30s
+
+  letterfeed-ui:
+    <<: *app
+    image: ghcr.io/leonmuscoden/letterfeed-frontend:0.5.3
+    container_name: letterfeed-ui
+    environment:
+      # Запросы /api/* интерфейс пересылает сюда. Секретов и данных у него нет: вход проверяет letterfeed.
+      LETTERFEED_BACKEND_URL: http://letterfeed:8000
+    # update.sh запускает сервисы с --no-deps, и letterfeed-ui стартует раньше letterfeed: пока тот ждёт
+    # секретов, интерфейс показывает ошибку. depends_on - для docker compose up руками.
+    depends_on:
+      letterfeed:
+        condition: service_healthy
+    # Опубликованный порт Docker обходит ufw, поэтому привязка к адресу в домашней сети, как у miniflux.
+    ports:
+      - ${LAN_IP:-127.0.0.1}:8072:3000
+    healthcheck:
+      # Страница входа отдаётся и без letterfeed: проверяется сам интерфейс. В образе нет curl, есть node.
+      test: ["CMD", "node", "-e",
+             "fetch('http://127.0.0.1:3000/login').then(r => process.exit(r.ok ? 0 : 1), () => process.exit(1))"]
       interval: 30s
       timeout: 10s
       retries: 3
