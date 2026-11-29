@@ -79,7 +79,25 @@ T3_3_truncated_dump_fails_and_leaves_no_sql_gz() {
   local rc=0
   ( backup_service miniflux-db ) >/dev/null 2>&1 || rc=$?
   [[ "$rc" -ne 0 ]] || _fail "код 0 при оборванном дампе"
-  assert_eq 0 "$(find "$BACKUP_ROOT/miniflux-db" -name '*.sql.gz' 2>/dev/null | wc -l | tr -d ' ')" "файлов .sql.gz"
+  # Все файлы, а не только .sql.gz: брошенный временный .miniflux-db.* тоже не должен остаться.
+  assert_eq 0 "$(find "$BACKUP_ROOT/miniflux-db" -type f 2>/dev/null | wc -l | tr -d ' ')" "файлов в каталоге копий"
+}
+
+T3_8_interrupted_dump_leaves_no_temp_file() {
+  load_backup
+  make_pg miniflux-db
+  # Остановка юнита во время pg_dump: systemd шлёт SIGTERM, здесь его получает оболочка, которая ждёт дамп.
+  stub docker "printf '%s\n' '-- PostgreSQL database dump'
+kill -TERM \"\$PPID\""
+  local rc=0
+  ( backup_service miniflux-db ) >/dev/null 2>&1 || rc=$?
+  [[ "$rc" -ne 0 ]] || _fail "код 0 при прерванном дампе"
+  # gzip может дописывать файл и после сигнала: ждём, пока он закроется и исчезнет.
+  for _ in $(seq 1 30); do
+    [[ -n "$(find "$BACKUP_ROOT/miniflux-db" -type f 2>/dev/null)" ]] || break
+    sleep 0.1
+  done
+  assert_eq 0 "$(find "$BACKUP_ROOT/miniflux-db" -type f 2>/dev/null | wc -l | tr -d ' ')" "файлов в каталоге копий"
 }
 
 T3_4_prune_removes_only_old_dump() {
@@ -145,4 +163,5 @@ test_case T3_4_prune_removes_only_old_dump T3_4_prune_removes_only_old_dump
 test_case T3_5_prune_keeps_foreign_file T3_5_prune_keeps_foreign_file
 test_case T3_6_summary_lists_sql_gz_and_skips_legacy T3_6_summary_lists_sql_gz_and_skips_legacy
 test_case T3_7_one_failed_pg_does_not_stop_others_and_notifies_once T3_7_one_failed_pg_does_not_stop_others_and_notifies_once
+test_case T3_8_interrupted_dump_leaves_no_temp_file T3_8_interrupted_dump_leaves_no_temp_file
 tests_done

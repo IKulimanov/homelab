@@ -34,7 +34,9 @@ services:
       # postgres:18 держит кластер в /var/lib/postgresql/18/docker: смена версии не смешивает каталоги.
       - /srv/miniflux-db/data:/var/lib/postgresql
     healthcheck:
-      test: ["CMD", "pg_isready", "-U", "miniflux"]
+      # По TCP, а не через сокет: во время первого initdb временный сервер слушает только сокет, и проверка
+      # через него пропустила бы miniflux раньше, чем база готова для сети.
+      test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-U", "miniflux"]
       interval: 10s
       timeout: 5s
       retries: 5

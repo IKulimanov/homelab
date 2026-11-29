@@ -50,18 +50,21 @@ backup_pg() {
   out="$dest/$svc-$(date +%Y-%m-%d)${tag:+-$tag-$(date +%H%M%S)}.sql.gz"
   mkdir -p "$dest"
   tmp=$(mktemp "$dest/.$svc.XXXXXX")
-  # shellcheck disable=SC2016 # переменные раскрывает sh внутри контейнера, из его окружения
-  if ! docker exec "$svc" sh -c 'pg_dump -U "$POSTGRES_USER" -d "$POSTGRES_DB"' | gzip >"$tmp"; then
-    rm -f "$tmp"
-    die "$svc: pg_dump не сработал (контейнер запущен?)"
-  fi
-  # pg_dump пишет эту строку в самом конце: без неё дамп оборван. grep -c читает вход до конца, а grep -q
-  # закрыл бы канал раньше, и pipefail принял бы SIGPIPE у gzip за сбой.
-  if ! gzip -t "$tmp" || ! gzip -dc "$tmp" | grep -c 'PostgreSQL database dump complete' >/dev/null; then
-    rm -f "$tmp"
-    die "$svc: дамп pg_dump не прошёл проверку"
-  fi
-  mv "$tmp" "$out"
+  # Подоболочка со своей ловушкой EXIT: временный файл удаляется и при die, и при остановке юнита во время дампа
+  # (systemd шлёт SIGTERM всем процессам юнита). Ловушка на весь скрипт заменила бы ловушки вызывающего.
+  (
+    trap 'rm -f "$tmp"' EXIT
+    # shellcheck disable=SC2016 # переменные раскрывает sh внутри контейнера, из его окружения
+    if ! docker exec "$svc" sh -c 'pg_dump -U "$POSTGRES_USER" -d "$POSTGRES_DB"' | gzip >"$tmp"; then
+      die "$svc: pg_dump не сработал (контейнер запущен?)"
+    fi
+    # pg_dump пишет эту строку в самом конце: без неё дамп оборван. grep -c читает вход до конца, а grep -q
+    # закрыл бы канал раньше, и pipefail принял бы SIGPIPE у gzip за сбой.
+    if ! gzip -t "$tmp" || ! gzip -dc "$tmp" | grep -c 'PostgreSQL database dump complete' >/dev/null; then
+      die "$svc: дамп pg_dump не прошёл проверку"
+    fi
+    mv "$tmp" "$out"
+  ) || exit 1
   log "$svc: копия $out"
 }
 

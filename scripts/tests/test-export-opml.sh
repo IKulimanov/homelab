@@ -25,7 +25,9 @@ load_export() {
     printf 'BACKUP_ROOT=%s\nBACKUP_REQUIRE_MOUNT=yes\n' "$TMP/backup" >"$HOMELAB_ENV"
     stub mountpoint 'exit 1'
   fi
+  # Файл $API/unauthorized - ответ 401 на отозванный ключ, как его печатает curl -f.
   stub curl 'printf "%s\n" "$*" >>"$CURL_LOG"
+if [ -e "$API/unauthorized" ]; then echo "curl: (22) The requested URL returned error: 401" >&2; exit 22; fi
 cat "$API/export"'
   # shellcheck source=scripts/export-opml.sh
   source "$REPO_ROOT/scripts/export-opml.sh"
@@ -109,9 +111,25 @@ T9_7_without_key_exits_0_with_one_reminder_and_no_backup_fail() {
   assert_eq 0 "$(find "$TMP/backup/miniflux" -name '*.opml' 2>/dev/null | wc -l | tr -d ' ')" "файлов .opml"
 }
 
+T9_8_rejected_key_fails_with_key_message() {
+  load_export
+  touch "$API/unauthorized"
+  local rc=0 text
+  run_export >/dev/null 2>&1 || rc=$?
+  assert_eq 1 "$rc" "код run_export"
+  assert_eq 1 "$(notify_count)" "вызовов notify"
+  assert_eq "backup-fail" "$(cat "$TMP/notify/1.event")" "событие"
+  text=$(cat "$TMP/notify/1.txt")
+  assert_contains "$text" "MINIFLUX_API_KEY"
+  assert_contains "$text" "отозван"
+  [[ "$text" != *"не ответил"* ]] || _fail "401 описан как недоступность: $text"
+  assert_eq 0 "$(find "$TMP/backup/miniflux" -type f | wc -l | tr -d ' ')" "файлов в каталоге"
+}
+
 test_case T9_1_export_saves_opml_with_private_mode_and_no_temp_files T9_1_export_saves_opml_with_private_mode_and_no_temp_files
 test_case T9_2_non_opml_answer_fails_and_notifies_backup_fail T9_2_non_opml_answer_fails_and_notifies_backup_fail
 test_case T9_3_unmounted_backup_disk_fails_before_any_request T9_3_unmounted_backup_disk_fails_before_any_request
 test_case T9_4_prune_removes_only_old_feeds_opml T9_4_prune_removes_only_old_feeds_opml
 test_case T9_7_without_key_exits_0_with_one_reminder_and_no_backup_fail T9_7_without_key_exits_0_with_one_reminder_and_no_backup_fail
+test_case T9_8_rejected_key_fails_with_key_message T9_8_rejected_key_fails_with_key_message
 tests_done

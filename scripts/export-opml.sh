@@ -36,12 +36,17 @@ run_export() {
     rm -f "$tmp"
     return 0
   fi
+  if [[ $rc -eq 3 ]]; then
+    rm -f "$tmp"
+    export_fail "Miniflux отклонил MINIFLUX_API_KEY - ключ неверный или отозван. Создай новый ключ в Miniflux (API Keys) и сохрани в Сейфе панели"
+    return 1
+  fi
   if [[ $rc -ne 0 ]]; then
     rm -f "$tmp"
     export_fail "Miniflux не ответил на /v1/export"
     return 1
   fi
-  # Вместо OPML может прийти страница входа: ключ отозван или адрес ведёт не туда.
+  # Отозванный ключ даёт 401 выше, а здесь ловится чужая страница: адрес ведёт не на Miniflux.
   if ! grep -q '<opml' "$tmp"; then
     rm -f "$tmp"
     export_fail "ответ /v1/export не похож на OPML"

@@ -132,6 +132,44 @@ T4_4_reader_examples_declare_required_keys() {
   assert_eq "" "$(env_get ADMIN_PASSWORD "$REPO_ROOT/env/miniflux.env.example")" "ADMIN_PASSWORD пуст"
 }
 
+T4_6_install_reader_dies_when_openssl_gives_nothing() {
+  load_lib
+  reader_secrets
+  stub openssl 'exit 0'
+  local rc=0
+  ( install_reader ) >/dev/null 2>&1 || rc=$?
+  [[ "$rc" -ne 0 ]] || _fail "код 0 при пустом выводе openssl"
+  assert_eq "" "$(env_get POSTGRES_PASSWORD "$SECRETS_DIR/miniflux-db.env")" "POSTGRES_PASSWORD"
+  assert_eq "" "$(env_get DATABASE_URL "$SECRETS_DIR/miniflux.env")" "DATABASE_URL"
+}
+
+# stub_install - install без root: каталоги и копия файла, -m, -o и -g не применяются.
+stub_install() {
+  stub install 'dir=0 args=()
+while [ $# -gt 0 ]; do
+  case "$1" in
+    -d) dir=1 ;;
+    -m | -o | -g) shift ;;
+    *) args+=("$1") ;;
+  esac
+  shift
+done
+if [ "$dir" = 1 ]; then mkdir -p "${args[@]}"; else cp "${args[0]}" "${args[1]}"; fi'
+}
+
+T4_7_install_service_miniflux_then_db_fills_password_and_url() {
+  load_lib
+  stub_install
+  # Порядок как в install.sh и update.sh: по алфавиту, miniflux раньше miniflux-db.
+  install_service miniflux >/dev/null
+  install_service miniflux-db >/dev/null
+  local pw url
+  pw=$(env_get POSTGRES_PASSWORD "$SECRETS_DIR/miniflux-db.env")
+  [[ "$pw" =~ ^[0-9a-f]{48}$ ]] || _fail "пароль не 48 hex-символов: [$pw]"
+  url=$(env_get DATABASE_URL "$SECRETS_DIR/miniflux.env")
+  assert_eq "postgres://miniflux:$pw@miniflux-db/miniflux?sslmode=disable" "$url" "DATABASE_URL"
+}
+
 T4_5_every_stack_dir_is_registered_and_reader_is_auto() {
   load_lib
   local dir name entry found reader=""
@@ -253,6 +291,8 @@ test_case T4_2_install_reader_twice_keeps_password_and_url T4_2_install_reader_t
 test_case T4_3_install_reader_without_db_env_changes_nothing T4_3_install_reader_without_db_env_changes_nothing
 test_case T4_4_reader_examples_declare_required_keys T4_4_reader_examples_declare_required_keys
 test_case T4_5_every_stack_dir_is_registered_and_reader_is_auto T4_5_every_stack_dir_is_registered_and_reader_is_auto
+test_case T4_6_install_reader_dies_when_openssl_gives_nothing T4_6_install_reader_dies_when_openssl_gives_nothing
+test_case T4_7_install_service_miniflux_then_db_fills_password_and_url T4_7_install_service_miniflux_then_db_fills_password_and_url
 test_case T8_1_fail_once_notifies_once_and_logs_every_time T8_1_fail_once_notifies_once_and_logs_every_time
 test_case T8_2_clear_fail_notifies_once_and_removes_flag T8_2_clear_fail_notifies_once_and_removes_flag
 test_case T8_3_miniflux_get_without_key_returns_2_reminds_once_and_skips_curl T8_3_miniflux_get_without_key_returns_2_reminds_once_and_skips_curl

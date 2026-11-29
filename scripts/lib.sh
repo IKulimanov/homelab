@@ -308,15 +308,22 @@ install_reader() {
   db_env=$(secrets_file miniflux-db)
   app_env=$(secrets_file miniflux)
   [[ -e "$db_env" && -e "$app_env" ]] || return 0
-  env_default POSTGRES_PASSWORD "$(openssl rand -hex 24)" "$db_env"
   pw=$(env_get POSTGRES_PASSWORD "$db_env")
+  if [[ -z "$pw" ]]; then
+    # Пустой пароль попал бы в DATABASE_URL навсегда: env_default его потом не заменит.
+    if ! pw=$(openssl rand -hex 24) || [[ -z "$pw" ]]; then
+      die "openssl rand не выдал пароль базы miniflux-db"
+    fi
+    env_set POSTGRES_PASSWORD "$pw" "$db_env"
+  fi
   env_default DATABASE_URL "postgres://miniflux:${pw}@miniflux-db/miniflux?sslmode=disable" "$app_env"
 }
 
 # miniflux_get PATH - GET к API Miniflux, тело ответа в stdout. Код 2 - не задан MINIFLUX_API_KEY, запроса не было;
-# код 1 - Miniflux не ответил. Флаг напоминания общий у check-feeds.sh и export-opml.sh: одно сообщение на оба.
+# код 3 - Miniflux отклонил ключ (401); код 1 - другой сбой. Флаг напоминания общий у check-feeds.sh и
+# export-opml.sh: одно сообщение на оба.
 miniflux_get() {
-  local key lan_ip
+  local key lan_ip err rc=0
   mkdir -p "$STATE_DIR"
   key=$(env_get MINIFLUX_API_KEY "$(secrets_file miniflux)")
   # Журнал fail_once и notify - в stderr: stdout занят ответом API.
@@ -327,8 +334,15 @@ miniflux_get() {
   clear_fail miniflux-key "✅ MINIFLUX_API_KEY задан: отчёт о фидах и копия OPML снова работают" >&2
   # Порт Miniflux открыт на LAN_IP. Под systemd переменной в окружении нет, поэтому она берётся из homelab.env.
   lan_ip=${LAN_IP:-$(env_get LAN_IP "$HOMELAB_ENV")}
-  # Ключ - файлом через -H @: аргументы процесса видны любому пользователю в ps.
-  curl -fsS --max-time 30 -H @<(printf 'X-Auth-Token: %s\n' "$key") "http://${lan_ip:-127.0.0.1}:8070$1" || return 1
+  # Ключ - файлом через -H @: аргументы процесса видны любому пользователю в ps. Тело идёт в stdout через fd 3,
+  # stderr curl - в переменную: по нему 401 отличается от недоступного Miniflux.
+  { err=$(curl -fsS --max-time 30 -H @<(printf 'X-Auth-Token: %s\n' "$key") \
+    "http://${lan_ip:-127.0.0.1}:8070$1" 2>&1 >&3); } 3>&1 || rc=$?
+  [[ -z "$err" ]] || printf '%s\n' "$err" >&2
+  [[ $rc -ne 0 ]] || return 0
+  # curl -f пишет код ответа в текст ошибки: "The requested URL returned error: 401".
+  [[ "$err" != *"error: 401"* ]] || return 3
+  return 1
 }
 
 # llm_key SVC — выдать сервису ключ шлюза. Настоящий ключ Gemini остаётся только у шлюза.

@@ -10,9 +10,13 @@ SILENT_DAYS=30
 SILENT_DAYS_TELEGRAM=3
 # Строк с фидами в сообщении: длинный список в Telegram не читают.
 REPORT_LINES=30
+# Telegram не принимает сообщение длиннее 4096 символов: отчёт целиком бы потерялся. Запас - на эмодзи вроде 💤,
+# в UTF-16 это два знака. Без UTF-8 в локали bash считает байты, и отчёт выходит только короче.
+REPORT_CHARS=4000
 
 # feed_problems [FEEDS] - строка на каждый проблемный фид: "❌ <название>: <ошибка>" или "💤 <название>: ...".
-# FEEDS - ответ /v1/feeds, без него запрашивается. Код miniflux_get передаётся как есть: 2 - нет ключа, 1 - сбой.
+# FEEDS - ответ /v1/feeds, без него запрашивается; код miniflux_get на этот запрос передаётся как есть.
+# Сбой запроса записей одного фида - строка "не удалось проверить", а не обрыв всего отчёта.
 feed_problems() {
   local feeds=${1:-} id title url errors msg entries total published ts days limit now
   if [[ -z "$feeds" ]]; then
@@ -25,7 +29,12 @@ feed_problems() {
       printf '❌ %s: %s\n' "$title" "$msg"
       continue
     fi
-    entries=$(miniflux_get "/v1/feeds/$id/entries?limit=1&order=published_at&direction=desc") || return
+    # Например, фид удалили между запросом списка и запросом записей.
+    if ! entries=$(miniflux_get "/v1/feeds/$id/entries?limit=1&order=published_at&direction=desc"); then
+      log "$title: не удалось получить записи фида" >&2
+      printf '❌ %s: не удалось проверить\n' "$title"
+      continue
+    fi
     total=$(jq -r '.total' <<<"$entries" | tr -d '\r')
     if [[ "$total" == 0 ]]; then
       printf '💤 %s: нет записей\n' "$title"
@@ -47,12 +56,17 @@ feed_problems() {
     | map(tostring | gsub("[\\s\u001f]+"; " ")) | join("\u001f")' <<<"$feeds" | tr -d '\r')
 }
 
-# run_check - собрать отчёт и отправить его. Код 1 - Miniflux не ответил; без ключа код 0: напоминание
-# уже отправил (или пропустил как повтор) miniflux_get.
+# run_check - собрать отчёт и отправить его. Код 1 - Miniflux не ответил или отклонил ключ; без ключа код 0:
+# напоминание уже отправил (или пропустил как повтор) miniflux_get.
 run_check() {
-  local feeds problems sorted lines rc=0 total errors silent count text
+  local feeds problems sorted line rc=0 total errors silent count shown=0 text
   feeds=$(miniflux_get /v1/feeds) || rc=$?
   [[ $rc -ne 2 ]] || return 0
+  if [[ $rc -eq 3 ]]; then
+    notify "📰 Фиды Miniflux: Miniflux отклонил MINIFLUX_API_KEY - ключ неверный или отозван, отчёт не собран
+👉 Создай новый ключ в Miniflux (API Keys) и сохрани в Сейфе панели"
+    return 1
+  fi
   if [[ $rc -eq 0 ]]; then
     problems=$(feed_problems "$feeds") || rc=$?
   fi
@@ -72,13 +86,17 @@ run_check() {
   fi
   # Сначала ошибки, потом молчащие: ошибку обычно можно исправить.
   sorted=$(grep '^❌' <<<"$problems" || true; grep '^💤' <<<"$problems" || true)
-  # head не в конвейере: он закрыл бы канал раньше, и pipefail принял бы SIGPIPE у grep за сбой.
-  lines=$(head -n "$REPORT_LINES" <<<"$sorted")
-  text="📰 Фиды Miniflux: $errors с ошибками, $silent молчат (всего $total)
-$lines"
-  if [[ $count -gt $REPORT_LINES ]]; then
-    text="$text
-...и ещё $((count - REPORT_LINES))"
+  text="📰 Фиды Miniflux: $errors с ошибками, $silent молчат (всего $total)"
+  while IFS= read -r line; do
+    # 20 - запас на последнюю строку "...и ещё N".
+    if [[ $shown -ge $REPORT_LINES || $((${#text} + 1 + ${#line} + 20)) -gt $REPORT_CHARS ]]; then
+      break
+    fi
+    text+=$'\n'"$line"
+    shown=$((shown + 1))
+  done <<<"$sorted"
+  if [[ $count -gt $shown ]]; then
+    text+=$'\n'"...и ещё $((count - shown))"
   fi
   notify "$text"
 }
