@@ -7,7 +7,7 @@
 # Копия снимается через sqlite3 .backup: простое копирование файла в режиме WAL даёт битый снимок.
 set -euo pipefail
 # shellcheck source=SCRIPTDIR/lib.sh
-source "$(dirname "$(readlink -f "$0")")/lib.sh"
+source "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/lib.sh"
 
 BACKUP_ROOT=$(env_get BACKUP_ROOT "$HOMELAB_ENV"); BACKUP_ROOT=${BACKUP_ROOT:-/mnt/backup}
 KEEP_DAYS=$(env_get BACKUP_KEEP_DAYS "$HOMELAB_ENV"); KEEP_DAYS=${KEEP_DAYS:-30}
@@ -102,6 +102,29 @@ write_summary() {
   mv "$out.tmp" "$out"
 }
 
+# backup_all - копии всех сервисов с базами и секретов, сводка и одно уведомление о сбоях. Код 1, если хоть
+# одна копия не сделана.
+backup_all() {
+  local failed=() dir svc
+  for dir in "$SRV_DIR"/*/data; do
+    svc=$(basename "$(dirname "$dir")")
+    has_db "$svc" || continue
+    # Сбой одного сервиса не должен оставить без копии остальные.
+    if ( backup_service "$svc" ); then
+      prune_service "$svc"
+    else
+      failed+=("$svc")
+    fi
+  done
+  ( backup_secrets ) || failed+=(секреты)
+  write_summary
+  if [[ ${#failed[@]} -gt 0 ]]; then
+    notify "🧊 Бэкап с ошибками: не сделаны копии — ${failed[*]}
+👉 Подробности: journalctl -u homelab-backup -n 50" backup-fail
+    return 1
+  fi
+}
+
 main() {
   [[ $EUID -eq 0 ]] || die "нужен root"
   [[ $# -ge 1 ]] || die "использование: backup.sh <svc> [метка] | --all | secrets"
@@ -112,24 +135,8 @@ main() {
   fi
 
   if [[ "$1" == "--all" ]]; then
-    local failed=() dir svc
-    for dir in "$SRV_DIR"/*/data; do
-      svc=$(basename "$(dirname "$dir")")
-      find "$dir" -maxdepth 1 -name '*.db' | grep -q . || continue
-      # Сбой одного сервиса не должен оставить без копии остальные.
-      if ( backup_service "$svc" ); then
-        prune_service "$svc"
-      else
-        failed+=("$svc")
-      fi
-    done
-    ( backup_secrets ) || failed+=(секреты)
-    write_summary
-    if [[ ${#failed[@]} -gt 0 ]]; then
-      notify "🧊 Бэкап с ошибками: не сделаны копии — ${failed[*]}
-👉 Подробности: journalctl -u homelab-backup -n 50" backup-fail
-      exit 1
-    fi
+    # Без if и ||: так внутри backup_all действует set -e, а код 1 завершает скрипт, как прежний exit 1.
+    backup_all
   elif [[ "$1" == "secrets" ]]; then
     backup_secrets
     write_summary
@@ -139,4 +146,5 @@ main() {
   fi
 }
 
-main "$@"
+# Тесты подключают файл через source ради отдельных функций: main только при прямом запуске.
+[[ "${BASH_SOURCE[0]}" != "$0" ]] || main "$@"
