@@ -3,7 +3,8 @@
   Step 4: feeds served by your own RSSHub. Import only after the RSSHub container is running.
   Host http://rsshub:1200 assumes the compose service is named "rsshub" (default RSSHub port 1200)
   and that Miniflux runs with FETCHER_ALLOW_PRIVATE_NETWORKS=1. Change the host if yours differs.
-  Not verified: the /anthropic/news route on your instance and the username "seeallochnaya".
+  Checked on 2026-11-29: the /anthropic/news and /telegram/channel routes exist in RSSHub and all four
+  channels open at t.me/s/NAME. Not fetched through your own instance yet.
 -->
 <opml version="2.0">
   <head>

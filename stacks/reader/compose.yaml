@@ -1,7 +1,9 @@
 # Читалка RSS: miniflux (веб-интерфейс и API, http://<LAN_IP>:8070) и его база miniflux-db (PostgreSQL).
+# rsshub делает фиды из сайтов без RSS (Telegram-каналы, Anthropic News), rsshub-redis - его кэш.
 # Образы чужие, версии закреплены здесь: новая версия - правкой этого файла. Обновляет scripts/update.sh.
 # Секреты - /srv/secrets/miniflux.env и miniflux-db.env (правятся в панели), пароль базы пишет install_reader
 # в scripts/lib.sh. Данные базы - /srv/miniflux-db/data, ночная копия - pg_dump в scripts/backup.sh.
+# У rsshub и rsshub-redis нет ни секретов, ни данных на диске: update.sh ставит их без install_service.
 # Установка, импорт OPML и восстановление базы - docs/reader.md.
 name: reader
 
@@ -55,6 +57,9 @@ services:
       RUN_MIGRATIONS: "1"
       # Создаёт пользователя из ADMIN_USERNAME и ADMIN_PASSWORD, только если его ещё нет.
       CREATE_ADMIN: "1"
+      # Фиды RSSHub лежат по адресу http://rsshub:1200 в сети Docker. Без этой переменной фетчер отказывает
+      # частным адресам. Разрешение действует на все частные адреса, не только на rsshub.
+      FETCHER_ALLOW_PRIVATE_NETWORKS: "1"
     depends_on:
       miniflux-db:
         condition: service_healthy
@@ -68,6 +73,47 @@ services:
       timeout: 5s
       retries: 3
       start_period: 10s
+
+  rsshub-redis:
+    <<: *app
+    image: redis:8.12.0-alpine
+    container_name: rsshub-redis
+    # Только кэш: снимки на диск выключены, память ограничена, при нехватке вытесняются давние ключи.
+    # После перезапуска кэш пуст, rsshub соберёт фиды заново.
+    command: ["redis-server", "--save", "", "--appendonly", "no", "--maxmemory", "128mb",
+              "--maxmemory-policy", "allkeys-lru"]
+    # Образ объявляет том /data: без tmpfs каждое пересоздание оставляло бы безымянный том Docker.
+    tmpfs:
+      - /data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 5s
+
+  rsshub:
+    <<: *app
+    # У RSSHub нет версий: тег - дата сборки. Тег вчерашнего и более раннего дня больше не меняется.
+    image: diygod/rsshub:2026-11-28
+    container_name: rsshub
+    environment:
+      NODE_ENV: production
+      CACHE_TYPE: redis
+      REDIS_URL: redis://rsshub-redis:6379/
+    # update.sh запускает сервисы с --no-deps и новый rsshub ставит раньше rsshub-redis. Это не ошибка:
+    # без Redis rsshub работает без кэша и подключается сам. depends_on - для docker compose up руками.
+    depends_on:
+      rsshub-redis:
+        condition: service_healthy
+    # Порт 1200 наружу не публикуется: у RSSHub нет входа по паролю, ходит к нему только miniflux
+    # по адресу http://rsshub:1200 в сети homelab.
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:1200/healthz"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 30s
 
 networks:
   homelab:

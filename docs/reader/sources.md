@@ -1,6 +1,7 @@
 # Источники
 
-Состояние на 29.11.2026. Адреса фидов из `feeds.opml` открывались 28.11.2026.
+Состояние на 29.11.2026. Адреса фидов из `feeds.opml` открывались 28.11.2026. Маршруты RSSHub сверены с его
+кодом, каналы Telegram открывались на `t.me/s/<имя>` 29.11.2026; через свой RSSHub фиды ещё не забирались.
 
 Как забирается:
 - **фид** - RSS или Atom напрямую, адрес в `feeds.opml`;
@@ -17,8 +18,8 @@
 | 1. AI | OpenAI News | фид |
 | 1. AI | Google DeepMind | фид |
 | 1. AI | Dwarkesh Podcast (расшифровки) | фид |
-| 1. AI | Anthropic News | RSSHub; маршрут `/anthropic/news` на своём RSSHub не проверялся |
-| 1. AI | Telegram: Сиолошная | RSSHub; имя канала `seeallochnaya` не проверялось |
+| 1. AI | Anthropic News | RSSHub, маршрут `/anthropic/news` |
+| 1. AI | Telegram: Сиолошная | RSSHub, канал `seeallochnaya` |
 | 1. AI | Telegram: addmeto | RSSHub |
 | 2. Backend / JVM | The Pragmatic Engineer | фид |
 | 2. Backend / JVM | JVM Weekly | фид |
