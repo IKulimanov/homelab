@@ -78,7 +78,12 @@ sudo ls -ln /srv/miniflux-db
 
 ## Импорт фидов из OPML
 
-Список фидов лежит в репозитории home-reader: `feeds/feeds.opml`. Импорт - в браузере: страница
+Стартовый список фидов - [reader/feeds.opml](reader/feeds.opml): 21 фид в 7 папках. Все источники с типом и
+папкой - в [reader/sources.md](reader/sources.md), правила фильтрации - в [reader/rules.md](reader/rules.md).
+Файл [reader/feeds-rsshub.opml](reader/feeds-rsshub.opml) импортируется только после установки RSSHub: адреса в
+нём ведут на `http://rsshub:1200`. Запасной выход - [переезд на Feedbin](reader/migration-feedbin.md).
+
+Импорт - в браузере: страница
 `http://<LAN_IP>:8070/import`, выбрать файл и импортировать. Так же возвращается список фидов из недельной копии
 `/mnt/backup/miniflux/feeds-ГГГГ-ММ-ДД.opml`, если база потеряна, а дампа нет.
 

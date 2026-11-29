@@ -1,0 +1,45 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Step 1: direct RSS/Atom feeds. All 21 URLs were opened and returned a valid feed on 2026-11-28. -->
+<opml version="2.0">
+  <head>
+    <title>home-reader: direct feeds</title>
+    <dateCreated>Sun, 29 Nov 2026 07:00:00 GMT</dateCreated>
+  </head>
+  <body>
+    <outline text="1. AI" title="1. AI">
+      <outline type="rss" text="Simon Willison's Weblog" title="Simon Willison's Weblog" xmlUrl="https://simonwillison.net/atom/everything/" htmlUrl="https://simonwillison.net/"/>
+      <outline type="rss" text="AI News (smol.ai)" title="AI News (smol.ai)" xmlUrl="https://news.smol.ai/rss.xml" htmlUrl="https://news.smol.ai/"/>
+      <outline type="rss" text="One Useful Thing (Ethan Mollick)" title="One Useful Thing (Ethan Mollick)" xmlUrl="https://www.oneusefulthing.org/feed" htmlUrl="https://www.oneusefulthing.org/"/>
+      <outline type="rss" text="OpenAI News" title="OpenAI News" xmlUrl="https://openai.com/news/rss.xml" htmlUrl="https://openai.com/news/"/>
+      <outline type="rss" text="Google DeepMind" title="Google DeepMind" xmlUrl="https://deepmind.google/blog/rss.xml" htmlUrl="https://deepmind.google/blog/"/>
+      <outline type="rss" text="Dwarkesh Podcast (transcripts)" title="Dwarkesh Podcast (transcripts)" xmlUrl="https://www.dwarkesh.com/feed" htmlUrl="https://www.dwarkesh.com/"/>
+    </outline>
+    <outline text="2. Backend / JVM" title="2. Backend / JVM">
+      <outline type="rss" text="The Pragmatic Engineer" title="The Pragmatic Engineer" xmlUrl="https://newsletter.pragmaticengineer.com/feed" htmlUrl="https://newsletter.pragmaticengineer.com/"/>
+      <outline type="rss" text="JVM Weekly" title="JVM Weekly" xmlUrl="https://www.jvm-weekly.com/feed" htmlUrl="https://www.jvm-weekly.com/"/>
+      <outline type="rss" text="Hacker News 300+" title="Hacker News 300+" xmlUrl="https://hnrss.org/newest?points=300" htmlUrl="https://news.ycombinator.com/"/>
+      <outline type="rss" text="Cloudflare Blog" title="Cloudflare Blog" xmlUrl="https://blog.cloudflare.com/rss/" htmlUrl="https://blog.cloudflare.com/"/>
+      <outline type="rss" text="Netflix TechBlog" title="Netflix TechBlog" xmlUrl="https://netflixtechblog.com/feed" htmlUrl="https://netflixtechblog.com/"/>
+    </outline>
+    <outline text="3. Leadership" title="3. Leadership">
+      <outline type="rss" text="Irrational Exuberance (Will Larson)" title="Irrational Exuberance (Will Larson)" xmlUrl="https://lethain.com/feeds.xml" htmlUrl="https://lethain.com/"/>
+    </outline>
+    <outline text="4. Startups / VC" title="4. Startups / VC">
+      <outline type="rss" text="Lenny's Newsletter" title="Lenny's Newsletter" xmlUrl="https://www.lennysnewsletter.com/feed" htmlUrl="https://www.lennysnewsletter.com/"/>
+      <outline type="rss" text="Paul Graham: Essays (unofficial)" title="Paul Graham: Essays (unofficial)" xmlUrl="https://filipesilva.github.io/paulgraham-rss/feed.rss" htmlUrl="https://paulgraham.com/articles.html"/>
+      <outline type="rss" text="Tomasz Tunguz" title="Tomasz Tunguz" xmlUrl="https://tomtunguz.com/index.xml" htmlUrl="https://tomtunguz.com/"/>
+      <outline type="rss" text="Clouded Judgement" title="Clouded Judgement" xmlUrl="https://cloudedjudgement.substack.com/feed" htmlUrl="https://cloudedjudgement.substack.com/"/>
+    </outline>
+    <outline text="5. Strategy" title="5. Strategy">
+      <outline type="rss" text="Stratechery" title="Stratechery" xmlUrl="https://stratechery.com/feed/" htmlUrl="https://stratechery.com/"/>
+      <outline type="rss" text="Benedict Evans: Essays" title="Benedict Evans: Essays" xmlUrl="https://www.ben-evans.com/benedictevans?format=RSS" htmlUrl="https://www.ben-evans.com/"/>
+    </outline>
+    <outline text="6. Macro" title="6. Macro">
+      <outline type="rss" text="Noahpinion" title="Noahpinion" xmlUrl="https://www.noahpinion.blog/feed" htmlUrl="https://www.noahpinion.blog/"/>
+    </outline>
+    <outline text="7. Geopolitics / Deep tech" title="7. Geopolitics / Deep tech">
+      <outline type="rss" text="ChinaTalk" title="ChinaTalk" xmlUrl="https://www.chinatalk.media/feed" htmlUrl="https://www.chinatalk.media/"/>
+      <outline type="rss" text="SemiAnalysis" title="SemiAnalysis" xmlUrl="https://newsletter.semianalysis.com/feed" htmlUrl="https://newsletter.semianalysis.com/"/>
+    </outline>
+  </body>
+</opml>
