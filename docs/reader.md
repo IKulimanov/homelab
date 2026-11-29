@@ -3,12 +3,15 @@
 Miniflux - читалка RSS в стеке `reader`, файл `stacks/reader/compose.yaml`. Веб-интерфейс и API -
 `http://<LAN_IP>:8070`, только из домашней сети; без `LAN_IP` порт слушает только сервер, открыть можно через
 `ssh -L 8070:localhost:8070 <сервер>`. Стек внешний: образы чужие, версии закреплены в compose
-(`miniflux/miniflux:2.3.5`, `postgres:18`), отката по тегу в панели нет. Обновляется кнопкой "Обновить сейчас" вместе с `platform` и `apps`.
+(`miniflux/miniflux:2.3.5`, `postgres:18`, `diygod/rsshub:2026-11-28`, `redis:8.12.0-alpine`), отката по тегу
+в панели нет. Обновляется кнопкой "Обновить сейчас" вместе с `platform` и `apps`.
 
 | Контейнер | Что | Секреты | Данные |
 |---|---|---|---|
 | `miniflux` | читалка, мигрирует схему базы при старте | `/srv/secrets/miniflux.env`: `ADMIN_USERNAME`, `ADMIN_PASSWORD`, `DATABASE_URL`, `MINIFLUX_API_KEY` | нет |
 | `miniflux-db` | PostgreSQL 18 | `/srv/secrets/miniflux-db.env`: `POSTGRES_PASSWORD` | `/srv/miniflux-db/data` |
+| `rsshub` | фиды из Telegram-каналов и сайтов без RSS, [подробно](#rsshub) | нет | нет |
+| `rsshub-redis` | кэш `rsshub` в памяти | нет | нет |
 
 По расписанию, время Бишкека:
 
@@ -80,12 +83,72 @@ sudo ls -ln /srv/miniflux-db
 
 Стартовый список фидов - [reader/feeds.opml](reader/feeds.opml): 21 фид в 7 папках. Все источники с типом и
 папкой - в [reader/sources.md](reader/sources.md), правила фильтрации - в [reader/rules.md](reader/rules.md).
-Файл [reader/feeds-rsshub.opml](reader/feeds-rsshub.opml) импортируется только после установки RSSHub: адреса в
-нём ведут на `http://rsshub:1200`. Запасной выход - [переезд на Feedbin](reader/migration-feedbin.md).
+Файл [reader/feeds-rsshub.opml](reader/feeds-rsshub.opml) импортируется только после
+[установки RSSHub](#установка-rsshub): адреса в нём ведут на `http://rsshub:1200`. Запасной выход -
+[переезд на Feedbin](reader/migration-feedbin.md).
 
 Импорт - в браузере: страница
 `http://<LAN_IP>:8070/import`, выбрать файл и импортировать. Так же возвращается список фидов из недельной копии
 `/mnt/backup/miniflux/feeds-ГГГГ-ММ-ДД.opml`, если база потеряна, а дампа нет.
+
+## RSSHub
+
+RSSHub делает фиды из сайтов без RSS: сейчас это 4 Telegram-канала и Anthropic News. Miniflux забирает их по
+адресу `http://rsshub:1200` в сети Docker `homelab`. Порт 1200 наружу не опубликован: у RSSHub нет входа по
+паролю. Секретов и данных на диске у `rsshub` и `rsshub-redis` нет, в копии они не попадают.
+
+| Настройка | Значение | Где |
+|---|---|---|
+| кэш | Redis в памяти, до 128 МБ, без записи на диск; после перезапуска пуст | `command` у `rsshub-redis` в compose |
+| срок кэша | фид - 5 минут, текст записи - 1 час | умолчания RSSHub: `CACHE_EXPIRE`, `CACHE_CONTENT_EXPIRE` |
+| доступ Miniflux к `rsshub` | `FETCHER_ALLOW_PRIVATE_NETWORKS=1` | `environment` у `miniflux` в compose |
+
+`FETCHER_ALLOW_PRIVATE_NETWORKS=1` разрешает Miniflux забирать фиды с любого частного адреса, в том числе из
+домашней сети. Без неё Miniflux 2.3.5 отказывает адресу `rsshub`. Пользователь у читалки один, поэтому это принято.
+
+### Установка RSSHub
+
+1. Нажать "Обновить сейчас" в панели или `/update` в боте. Секреты заполнять не нужно. За один прогон `update.sh`:
+   - снимает копию `pre-update` базы и пересоздаёт `miniflux` с новой переменной, читалка недоступна несколько
+     секунд;
+   - ставит `rsshub`, через 30 секунд `rsshub-redis`.
+
+   Приходят три сообщения: "Обновил сервисы (reader)", "Установил новый сервис rsshub" и "Установил новый сервис
+   rsshub-redis".
+2. Проверить на сервере:
+
+   ```bash
+   docker inspect -f '{{.Name}} {{.State.Health.Status}}' rsshub-redis rsshub miniflux
+   docker logs rsshub 2>&1 | grep -i redis | tail -n 5
+   docker exec rsshub curl -fsS http://localhost:1200/telegram/channel/addmeto | head -c 300
+   docker exec rsshub curl -fsS http://localhost:1200/anthropic/news | head -c 300
+   ```
+
+   Все три контейнера `healthy`. Последняя строка про Redis в логе - `Redis connected.`: строки `Redis error` до
+   неё остались от первых 30 секунд, когда `rsshub-redis` ещё не был запущен. Обе команды `curl` печатают начало
+   XML с `<rss`.
+3. Импортировать [reader/feeds-rsshub.opml](reader/feeds-rsshub.opml) на странице `http://<LAN_IP>:8070/import`:
+   5 фидов в папках "1. AI" и "8. Central Asia / Telecom". Файл взять из клона репозитория на своей машине.
+4. Открыть `http://<LAN_IP>:8070/feeds`: у пяти новых фидов есть записи и нет ошибок.
+
+### Если фид RSSHub с ошибкой
+
+Текст ошибки Miniflux показывает на странице фидов.
+
+| Ошибка | Причина | Что делать |
+|---|---|---|
+| Miniflux не открывает адрес, в тексте есть `private network` | у `miniflux` нет `FETCHER_ALLOW_PRIVATE_NETWORKS` | "Обновить сейчас"; проверить: `docker exec miniflux env` |
+| `no such host` или `connection refused` | `rsshub` не запущен | `docker ps -a --filter name=rsshub`, `docker logs --tail 50 rsshub` |
+| код 503 от RSSHub | источник не ответил или сайт сменил вёрстку | `docker logs --tail 50 rsshub`; не прошло за сутки - [новая версия](#новая-версия) RSSHub |
+| фид Telegram пустой | у канала закрыт просмотр в браузере: RSSHub читает `https://t.me/s/<имя>` | открыть эту страницу; записей нет и там - канал через RSSHub не забрать |
+
+Отчёт `check-feeds.sh` считает фид с `/telegram/` в адресе молчащим через 3 дня без записей.
+
+### Новый фид через RSSHub
+
+Telegram-канал добавляется в Miniflux адресом `http://rsshub:1200/telegram/channel/<имя>`, имя - из ссылки
+`t.me/<имя>`. Маршруты для других сайтов - в [списке маршрутов RSSHub](https://docs.rsshub.app/routes/). Новый
+фид дописать в [reader/feeds-rsshub.opml](reader/feeds-rsshub.opml) и [reader/sources.md](reader/sources.md).
 
 ## API-ключ и отчёт о фидах
 
@@ -175,6 +238,11 @@ docker logs -f miniflux
 
 Новая версия Miniflux - правка тега в `stacks/reader/compose.yaml`, push в `main` и "Обновить сейчас". Перед
 пересозданием `miniflux` `update.sh` снимает копию `pre-update` базы.
+
+У RSSHub версий нет, тег образа - дата сборки, список - на
+[Docker Hub](https://hub.docker.com/r/diygod/rsshub/tags). Брать вчерашнюю или более раннюю дату: сегодняшний тег
+двигается до конца суток по UTC. Образы с `chromium-bundled` в имени не нужны: текущим маршрутам браузер не
+требуется. Данных у `rsshub` и `rsshub-redis` нет, копия перед их обновлением не снимается.
 
 Тег `postgres:18` так не меняется: `postgres:19` создаст рядом пустой кластер в `/srv/miniflux-db/data/19`,
 и Miniflux начнёт с пустой базы. Переход на новую основную версию PostgreSQL - через дамп и восстановление,
