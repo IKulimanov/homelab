@@ -1,0 +1,10 @@
+[Unit]
+Description=homelab: копия OPML Miniflux по воскресеньям в 4:00
+
+[Timer]
+# Часы сервера идут в UTC: время задано по Бишкеку явно.
+OnCalendar=Sun *-*-* 04:00:00 Asia/Bishkek
+Persistent=true
+
+[Install]
+WantedBy=timers.target
