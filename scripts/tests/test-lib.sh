@@ -283,11 +283,12 @@ T8_5_miniflux_get_with_key_clears_reminder_flag_and_calls_curl() {
   assert_file "$CURL_LOG"
 }
 
-# stub_git_branch - git отвечает на symbolic-ref именем ветки из $TMP/branch; пустой файл - HEAD без ветки.
+# stub_git_branch - git отвечает на symbolic-ref именем ветки из файла; пустой файл - HEAD без ветки.
+# Путь к файлу передаётся заглушке экспортированной переменной: TMP из setup в окружение не попадает.
 stub_git_branch() {
-  printf '%s' "$1" >"$TMP/branch"
-  stub git 'b=$(cat "$TMP/branch"); [ -n "$b" ] || exit 1; printf "%s
-" "$b"'
+  export GIT_BRANCH_FILE="$TMP/branch"
+  printf '%s' "$1" >"$GIT_BRANCH_FILE"
+  stub git 'b=$(cat "$GIT_BRANCH_FILE"); [ -n "$b" ] || exit 1; echo "$b"'
 }
 
 D1_deploy_from_main_is_allowed_silently() {
