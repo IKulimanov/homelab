@@ -313,6 +313,24 @@ install_reader() {
   env_default DATABASE_URL "postgres://miniflux:${pw}@miniflux-db/miniflux?sslmode=disable" "$app_env"
 }
 
+# miniflux_get PATH - GET к API Miniflux, тело ответа в stdout. Код 2 - не задан MINIFLUX_API_KEY, запроса не было;
+# код 1 - Miniflux не ответил. Флаг напоминания общий у check-feeds.sh и export-opml.sh: одно сообщение на оба.
+miniflux_get() {
+  local key lan_ip
+  mkdir -p "$STATE_DIR"
+  key=$(env_get MINIFLUX_API_KEY "$(secrets_file miniflux)")
+  # Журнал fail_once и notify - в stderr: stdout занят ответом API.
+  if [[ -z "$key" ]]; then
+    fail_once miniflux-key "🔑 MINIFLUX_API_KEY не задан: отчёт о фидах и копия OPML не работают. Создай ключ в Miniflux (API Keys) и сохрани в Сейфе панели" >&2
+    return 2
+  fi
+  clear_fail miniflux-key "✅ MINIFLUX_API_KEY задан: отчёт о фидах и копия OPML снова работают" >&2
+  # Порт Miniflux открыт на LAN_IP. Под systemd переменной в окружении нет, поэтому она берётся из homelab.env.
+  lan_ip=${LAN_IP:-$(env_get LAN_IP "$HOMELAB_ENV")}
+  # Ключ - файлом через -H @: аргументы процесса видны любому пользователю в ps.
+  curl -fsS --max-time 30 -H @<(printf 'X-Auth-Token: %s\n' "$key") "http://${lan_ip:-127.0.0.1}:8070$1" || return 1
+}
+
 # llm_key SVC — выдать сервису ключ шлюза. Настоящий ключ Gemini остаётся только у шлюза.
 llm_key() {
   local svc=$1 var key gw_env svc_env

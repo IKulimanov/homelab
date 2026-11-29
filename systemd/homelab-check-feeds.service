@@ -1,0 +1,7 @@
+[Unit]
+Description=homelab: отчёт о фидах Miniflux
+After=network-online.target docker.service
+
+[Service]
+Type=oneshot
+ExecStart=/opt/homelab/scripts/check-feeds.sh

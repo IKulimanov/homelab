@@ -163,6 +163,16 @@ stub_notify() {
 
 notify_count() { find "$TMP/notify" -name '*.txt' | wc -l | tr -d ' '; }
 
+# stub_curl_args - curl пишет в $CURL_LOG свои аргументы (ARG ...) и содержимое файлов "@путь" (HDR ...).
+stub_curl_args() {
+  export CURL_LOG="$TMP/curl.log"
+  stub curl 'for a in "$@"; do
+  printf "ARG %s\n" "$a" >>"$CURL_LOG"
+  case "$a" in @*) printf "HDR %s\n" "$(cat "${a#@}")" >>"$CURL_LOG" ;; esac
+done
+echo "[]"'
+}
+
 T8_1_fail_once_notifies_once_and_logs_every_time() {
   load_lib
   stub_notify
@@ -185,6 +195,54 @@ T8_2_clear_fail_notifies_once_and_removes_flag() {
   assert_no_file "$STATE_DIR/failed-k"
 }
 
+T8_3_miniflux_get_without_key_returns_2_reminds_once_and_skips_curl() {
+  load_lib
+  stub_notify
+  stub_curl_args
+  printf 'ADMIN_USERNAME=admin\n' >"$SECRETS_DIR/miniflux.env"
+  local rc1=0 rc2=0 out1 out2
+  out1=$(miniflux_get /v1/feeds 2>&1) || rc1=$?
+  out2=$(miniflux_get /v1/feeds 2>&1) || rc2=$?
+  assert_eq 2 "$rc1" "код первого вызова"
+  assert_eq 2 "$rc2" "код второго вызова"
+  assert_contains "$out1" "MINIFLUX_API_KEY" "журнал"
+  assert_contains "$out2" "MINIFLUX_API_KEY" "журнал"
+  assert_eq 1 "$(notify_count)" "вызовов notify"
+  assert_contains "$(cat "$TMP/notify/1.txt")" "MINIFLUX_API_KEY"
+  assert_file "$STATE_DIR/failed-miniflux-key"
+  assert_no_file "$CURL_LOG"
+}
+
+T8_4_miniflux_get_sends_key_in_header_file_not_in_arguments() {
+  load_lib
+  stub_notify
+  stub_curl_args
+  printf 'MINIFLUX_API_KEY=k123\n' >"$SECRETS_DIR/miniflux.env"
+  printf 'LAN_IP=10.0.0.5\n' >>"$HOMELAB_ENV"
+  export LAN_IP=10.0.0.5
+  miniflux_get /v1/feeds >/dev/null
+  local calls args
+  calls=$(cat "$CURL_LOG")
+  args=$(grep '^ARG ' "$CURL_LOG")
+  assert_contains "$calls" "ARG http://10.0.0.5:8070/v1/feeds" "адрес"
+  assert_contains "$calls" "HDR X-Auth-Token: k123" "заголовок"
+  [[ "$args" != *k123* ]] || _fail "ключ виден в аргументах curl: $args"
+  assert_eq 0 "$(notify_count)" "вызовов notify"
+}
+
+T8_5_miniflux_get_with_key_clears_reminder_flag_and_calls_curl() {
+  load_lib
+  stub_notify
+  stub_curl_args
+  printf 'MINIFLUX_API_KEY=k123\n' >"$SECRETS_DIR/miniflux.env"
+  touch "$STATE_DIR/failed-miniflux-key"
+  miniflux_get /v1/feeds >/dev/null
+  assert_no_file "$STATE_DIR/failed-miniflux-key"
+  assert_eq 1 "$(notify_count)" "вызовов notify"
+  assert_contains "$(cat "$TMP/notify/1.txt")" "MINIFLUX_API_KEY задан"
+  assert_file "$CURL_LOG"
+}
+
 test_case T1_3_postgres_dir_is_db_and_postgres T1_3_postgres_dir_is_db_and_postgres
 test_case T1_4_sqlite_dir_is_db_not_postgres T1_4_sqlite_dir_is_db_not_postgres
 test_case T1_5_empty_or_missing_dir_has_no_db_and_is_silent T1_5_empty_or_missing_dir_has_no_db_and_is_silent
@@ -197,4 +255,7 @@ test_case T4_4_reader_examples_declare_required_keys T4_4_reader_examples_declar
 test_case T4_5_every_stack_dir_is_registered_and_reader_is_auto T4_5_every_stack_dir_is_registered_and_reader_is_auto
 test_case T8_1_fail_once_notifies_once_and_logs_every_time T8_1_fail_once_notifies_once_and_logs_every_time
 test_case T8_2_clear_fail_notifies_once_and_removes_flag T8_2_clear_fail_notifies_once_and_removes_flag
+test_case T8_3_miniflux_get_without_key_returns_2_reminds_once_and_skips_curl T8_3_miniflux_get_without_key_returns_2_reminds_once_and_skips_curl
+test_case T8_4_miniflux_get_sends_key_in_header_file_not_in_arguments T8_4_miniflux_get_sends_key_in_header_file_not_in_arguments
+test_case T8_5_miniflux_get_with_key_clears_reminder_flag_and_calls_curl T8_5_miniflux_get_with_key_clears_reminder_flag_and_calls_curl
 tests_done
