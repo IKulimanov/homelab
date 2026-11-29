@@ -9,12 +9,10 @@ import (
 	"time"
 
 	"homelab/internal/envfile"
+	"homelab/internal/stacks"
 )
 
 var shaTag = regexp.MustCompile(`^sha-[0-9a-f]{7}$`)
-
-// ownStacks — стеки, где версии собираем мы и откат через тег имеет смысл.
-var ownStacks = []string{"platform", "apps"}
 
 type pin struct {
 	Svc string
@@ -70,7 +68,7 @@ func (s *Server) pins() []pin {
 func (s *Server) ownServices() []string {
 	var out []string
 	for _, d := range s.history() {
-		if slices.Contains(ownStacks, d.Stack) && !slices.Contains(out, d.Svc) {
+		if stacks.Built(d.Stack) && !slices.Contains(out, d.Svc) {
 			out = append(out, d.Svc)
 		}
 	}
@@ -87,7 +85,7 @@ func (s *Server) deliveries(w http.ResponseWriter, r *http.Request) {
 			break
 		}
 		v.Rows = append(v.Rows, deliveryRow{delivery: d,
-			CanRollback: d.Result == "ok" && slices.Contains(ownStacks, d.Stack) && shaTag.MatchString(d.From) && d.From != d.To})
+			CanRollback: d.Result == "ok" && stacks.Built(d.Stack) && shaTag.MatchString(d.From) && d.From != d.To})
 	}
 	s.render(w, r, "deliveries", http.StatusOK, page{Title: "Доставки", Active: "deliveries", Data: v})
 }
