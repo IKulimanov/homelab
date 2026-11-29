@@ -56,7 +56,7 @@ func run(log *slog.Logger) error {
 	}
 	cfg := ops.Config{
 		ChatID:      chatID,
-		Projects:    list(envOr("OPS_PROJECTS", "platform,apps,media-stack")),
+		Projects:    list(envOr("OPS_PROJECTS", "platform,apps,media-stack,reader")),
 		Protected:   []string{"ops-bot"},
 		TriggerPath: envOr("OPS_TRIGGER", "/trigger/update"),
 		Location:    time.Local,

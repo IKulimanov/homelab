@@ -76,8 +76,10 @@ install_base() {
     log "выключено и удалено: $(printf '%s, ' "${DROPPED_TIMERS[@]}" | sed 's/, $//')"
   fi
   systemctl daemon-reload
-  systemctl enable --now homelab-backup.timer homelab-update.path homelab-apply.path homelab-backup-now.path
-  log "бэкап в 3:30 включён; обновление — «Обновить сейчас» в панели, /update в боте или scripts/update.sh auto"
+  systemctl enable --now homelab-backup.timer homelab-check-feeds.timer homelab-export-opml.timer \
+    homelab-update.path homelab-apply.path homelab-backup-now.path
+  log "включены бэкап в 3:30, копия OPML Miniflux по воскресеньям в 4:00 и отчёт о фидах по воскресеньям в 11:00;" \
+    "обновление — «Обновить сейчас» в панели, /update в боте или scripts/update.sh auto"
 }
 
 main() {

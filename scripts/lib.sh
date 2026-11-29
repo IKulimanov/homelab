@@ -20,6 +20,7 @@ STACKS=(
   "platform auto $HOMELAB_ENV"
   "apps auto $HOMELAB_ENV"
   "media manual $SECRETS_DIR/media.env"
+  "reader auto $HOMELAB_ENV"
 )
 
 log() { printf '%s %s\n' "$(date '+%F %T')" "$*"; }
@@ -91,6 +92,23 @@ notify() {
     -d disable_web_page_preview=true || log "не удалось отправить уведомление"
 }
 
+# fail_once KEY TEXT — сообщить о сбое один раз, пока он не пройдёт. Без этого обрыв интернета
+# давал бы сообщение на каждом прогоне.
+fail_once() {
+  local text=$2 flag="$STATE_DIR/failed-$1"
+  log "ошибка: $text"
+  [[ -e "$flag" ]] && return 0
+  touch "$flag"
+  notify "$text"
+}
+clear_fail() {
+  local flag="$STATE_DIR/failed-$1"
+  if [[ -e "$flag" ]]; then
+    rm -f "$flag"
+    notify "$2"
+  fi
+}
+
 # drop_auto_timers — выключить и удалить старые таймеры обновления: «раз в 5 минут» и ночной медиастека.
 # Образы теперь скачиваются только по кнопке: таймеры слали сообщение о каждом сбое сети или реестра.
 # Успех — хотя бы один таймер был и удалён; их описания — в DROPPED_TIMERS.
@@ -131,6 +149,29 @@ short_version() {
 
 # secrets_file NAME — файл секретов сервиса или стека.
 secrets_file() { echo "$SECRETS_DIR/$1.env"; }
+
+# is_postgres SVC — данные сервиса - каталог PostgreSQL. Глубина 3: postgres:18 кладёт кластер в <том>/18/docker.
+is_postgres() {
+  find "$SRV_DIR/$1/data" -maxdepth 3 -name PG_VERSION -print -quit 2>/dev/null | grep -q .
+}
+
+# has_db SVC — есть ли у сервиса база, которую нужно сохранить: SQLite (*.db) или PostgreSQL.
+has_db() {
+  find "$SRV_DIR/$1/data" -maxdepth 1 -name '*.db' -print -quit 2>/dev/null | grep -q . || is_postgres "$1"
+}
+
+# pre_update_dbs SVC MODEL — сервисы, копию баз которых снять до обновления SVC: он сам, если у него база, и его
+# зависимости из depends_on с PostgreSQL. Схему PostgreSQL мигрирует сервис-клиент (miniflux), а не контейнер базы.
+# MODEL — вывод compose config --format json. Пустой вывод - не ошибка: копировать нечего.
+pre_update_dbs() {
+  local svc=$1 model=$2 dep
+  if has_db "$svc"; then echo "$svc"; fi
+  # tr: jq в Git Bash под Windows печатает CRLF.
+  while read -r dep; do
+    if [[ -n "$dep" ]] && is_postgres "$dep"; then echo "$dep"; fi
+  done < <(jq -r --arg s "$svc" '.services[$s].depends_on // {} | keys[]' <<<"$model" | tr -d '\r')
+  return 0
+}
 
 # env_set KEY VALUE FILE — записать значение ключа, заменив прежнее. Комментарии и порядок строк сохраняются,
 # владелец и права файла тоже: панель (65532) должна и дальше его править.
@@ -222,6 +263,7 @@ install_service() {
       install -d -m 0700 -o "$APP_UID" -g "$APP_UID" "$SRV_DIR/panel/trigger"
       ;;
     nutrition-assistant) install_nutrition ;;
+    miniflux | miniflux-db) install_reader ;;
   esac
   log "$svc: каталоги готовы"
 }
@@ -256,6 +298,51 @@ install_nutrition() {
   if ! setpriv --reuid="$APP_UID" --regid="$APP_UID" --clear-groups test -w "$dir"; then
     log "внимание: пользователь $APP_UID не может писать в $dir. Для CIFS нужны опции uid=$APP_UID,gid=$APP_UID"
   fi
+}
+
+# install_reader — пароль базы Miniflux: генерируется один раз и руками не вводится, как LLM_ADMIN_TOKEN.
+# Нужны оба файла секретов: install_service зовёт её для miniflux и для miniflux-db, второй вызов застаёт оба.
+# Шестнадцатеричный пароль вставляется в DATABASE_URL без экранирования.
+install_reader() {
+  local db_env app_env pw
+  db_env=$(secrets_file miniflux-db)
+  app_env=$(secrets_file miniflux)
+  [[ -e "$db_env" && -e "$app_env" ]] || return 0
+  pw=$(env_get POSTGRES_PASSWORD "$db_env")
+  if [[ -z "$pw" ]]; then
+    # Пустой пароль попал бы в DATABASE_URL навсегда: env_default его потом не заменит.
+    if ! pw=$(openssl rand -hex 24) || [[ -z "$pw" ]]; then
+      die "openssl rand не выдал пароль базы miniflux-db"
+    fi
+    env_set POSTGRES_PASSWORD "$pw" "$db_env"
+  fi
+  env_default DATABASE_URL "postgres://miniflux:${pw}@miniflux-db/miniflux?sslmode=disable" "$app_env"
+}
+
+# miniflux_get PATH - GET к API Miniflux, тело ответа в stdout. Код 2 - не задан MINIFLUX_API_KEY, запроса не было;
+# код 3 - Miniflux отклонил ключ (401); код 1 - другой сбой. Флаг напоминания общий у check-feeds.sh и
+# export-opml.sh: одно сообщение на оба.
+miniflux_get() {
+  local key lan_ip err rc=0
+  mkdir -p "$STATE_DIR"
+  key=$(env_get MINIFLUX_API_KEY "$(secrets_file miniflux)")
+  # Журнал fail_once и notify - в stderr: stdout занят ответом API.
+  if [[ -z "$key" ]]; then
+    fail_once miniflux-key "🔑 MINIFLUX_API_KEY не задан: отчёт о фидах и копия OPML не работают. Создай ключ в Miniflux (API Keys) и сохрани в Сейфе панели" >&2
+    return 2
+  fi
+  clear_fail miniflux-key "✅ MINIFLUX_API_KEY задан: отчёт о фидах и копия OPML снова работают" >&2
+  # Порт Miniflux открыт на LAN_IP. Под systemd переменной в окружении нет, поэтому она берётся из homelab.env.
+  lan_ip=${LAN_IP:-$(env_get LAN_IP "$HOMELAB_ENV")}
+  # Ключ - файлом через -H @: аргументы процесса видны любому пользователю в ps. Тело идёт в stdout через fd 3,
+  # stderr curl - в переменную: по нему 401 отличается от недоступного Miniflux.
+  { err=$(curl -fsS --max-time 30 -H @<(printf 'X-Auth-Token: %s\n' "$key") \
+    "http://${lan_ip:-127.0.0.1}:8070$1" 2>&1 >&3); } 3>&1 || rc=$?
+  [[ -z "$err" ]] || printf '%s\n' "$err" >&2
+  [[ $rc -ne 0 ]] || return 0
+  # curl -f пишет код ответа в текст ошибки: "The requested URL returned error: 401".
+  [[ "$err" != *"error: 401"* ]] || return 3
+  return 1
 }
 
 # llm_key SVC — выдать сервису ключ шлюза. Настоящий ключ Gemini остаётся только у шлюза.

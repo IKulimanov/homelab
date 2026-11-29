@@ -1,0 +1,303 @@
+#!/usr/bin/env bash
+# Тесты scripts/lib.sh.
+# Тела заглушек пишутся в одинарных кавычках намеренно: переменные раскрывает сама заглушка при вызове.
+# shellcheck disable=SC2016
+HERE=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
+# shellcheck source=scripts/tests/helpers.sh
+source "$HERE/helpers.sh"
+
+# load_lib - окружение теста и подключение lib.sh (переменные lib.sh берёт из окружения setup).
+load_lib() {
+  setup
+  # shellcheck source=scripts/lib.sh
+  source "$REPO_ROOT/scripts/lib.sh"
+}
+
+T1_3_postgres_dir_is_db_and_postgres() {
+  load_lib
+  mkdir -p "$SRV_DIR/miniflux-db/data/18/docker"
+  touch "$SRV_DIR/miniflux-db/data/18/docker/PG_VERSION"
+  local rc=0
+  has_db miniflux-db || rc=$?
+  assert_eq 0 "$rc" "has_db"
+  rc=0
+  is_postgres miniflux-db || rc=$?
+  assert_eq 0 "$rc" "is_postgres"
+}
+
+T1_4_sqlite_dir_is_db_not_postgres() {
+  load_lib
+  mkdir -p "$SRV_DIR/budget-bot/data"
+  touch "$SRV_DIR/budget-bot/data/budget.db"
+  local rc=0
+  has_db budget-bot || rc=$?
+  assert_eq 0 "$rc" "has_db"
+  rc=0
+  is_postgres budget-bot || rc=$?
+  assert_eq 1 "$rc" "is_postgres"
+}
+
+T1_5_empty_or_missing_dir_has_no_db_and_is_silent() {
+  load_lib
+  mkdir -p "$SRV_DIR/dozzle/data"
+  local svc rc err
+  for svc in dozzle ghost; do
+    rc=0
+    err=$(has_db "$svc" 2>&1 >/dev/null) || rc=$?
+    assert_eq 1 "$rc" "has_db $svc"
+    assert_eq "" "$err" "stderr has_db $svc"
+    rc=0
+    err=$(is_postgres "$svc" 2>&1 >/dev/null) || rc=$?
+    assert_eq 1 "$rc" "is_postgres $svc"
+    assert_eq "" "$err" "stderr is_postgres $svc"
+  done
+}
+
+T1_6_pre_update_dbs_includes_postgres_dependency() {
+  load_lib
+  local model='{"services":{"miniflux":{"depends_on":{"miniflux-db":{"condition":"service_healthy"}}},"miniflux-db":{}}}'
+  mkdir -p "$SRV_DIR/miniflux-db/data/18/docker" "$SRV_DIR/miniflux/data"
+  touch "$SRV_DIR/miniflux-db/data/18/docker/PG_VERSION"
+  local out
+  out=$(pre_update_dbs miniflux "$model")
+  assert_eq "miniflux-db" "$out" "для miniflux"
+  out=$(pre_update_dbs miniflux-db "$model")
+  assert_eq "miniflux-db" "$out" "для miniflux-db"
+}
+
+T1_7_pre_update_dbs_own_sqlite_only_and_ignores_plain_dependency() {
+  load_lib
+  local model='{"services":{"budget-bot":{},"panel":{"depends_on":{"dozzle":{"condition":"service_started"}}},"dozzle":{}}}'
+  mkdir -p "$SRV_DIR/budget-bot/data" "$SRV_DIR/dozzle/data"
+  touch "$SRV_DIR/budget-bot/data/budget.db"
+  local out rc=0
+  out=$(pre_update_dbs budget-bot "$model") || rc=$?
+  assert_eq 0 "$rc" "код budget-bot"
+  assert_eq "budget-bot" "$out"
+  rc=0
+  out=$(pre_update_dbs panel "$model") || rc=$?
+  assert_eq 0 "$rc" "код panel"
+  assert_eq "" "$out"
+}
+
+# reader_secrets - miniflux.env из образца и пустой miniflux-db.env, как после install_service.
+reader_secrets() {
+  cp "$REPO_ROOT/env/miniflux.env.example" "$SECRETS_DIR/miniflux.env"
+  : >"$SECRETS_DIR/miniflux-db.env"
+}
+
+T4_1_install_reader_generates_password_and_database_url() {
+  load_lib
+  reader_secrets
+  install_reader
+  local pw url
+  pw=$(env_get POSTGRES_PASSWORD "$SECRETS_DIR/miniflux-db.env")
+  [[ "$pw" =~ ^[0-9a-f]{48}$ ]] || _fail "пароль не 48 hex-символов: [$pw]"
+  url=$(env_get DATABASE_URL "$SECRETS_DIR/miniflux.env")
+  assert_eq "postgres://miniflux:$pw@miniflux-db/miniflux?sslmode=disable" "$url" "DATABASE_URL"
+  assert_contains "$(<"$SECRETS_DIR/miniflux.env")" "Обязателен" "комментарии образца"
+}
+
+T4_2_install_reader_twice_keeps_password_and_url() {
+  load_lib
+  reader_secrets
+  install_reader
+  local pw1 url1 pw2 url2
+  pw1=$(env_get POSTGRES_PASSWORD "$SECRETS_DIR/miniflux-db.env")
+  url1=$(env_get DATABASE_URL "$SECRETS_DIR/miniflux.env")
+  install_reader
+  pw2=$(env_get POSTGRES_PASSWORD "$SECRETS_DIR/miniflux-db.env")
+  url2=$(env_get DATABASE_URL "$SECRETS_DIR/miniflux.env")
+  [[ -n "$pw1" ]] || _fail "после первого вызова пароль пуст"
+  assert_eq "$pw1" "$pw2" "POSTGRES_PASSWORD"
+  assert_eq "$url1" "$url2" "DATABASE_URL"
+}
+
+T4_3_install_reader_without_db_env_changes_nothing() {
+  load_lib
+  printf '# Обязателен.\nDATABASE_URL=\n' >"$SECRETS_DIR/miniflux.env"
+  cp "$SECRETS_DIR/miniflux.env" "$TMP/before.env"
+  local rc=0
+  install_reader || rc=$?
+  assert_eq 0 "$rc" "код"
+  cmp "$TMP/before.env" "$SECRETS_DIR/miniflux.env" || _fail "miniflux.env изменился"
+  assert_no_file "$SECRETS_DIR/miniflux-db.env"
+}
+
+T4_4_reader_examples_declare_required_keys() {
+  load_lib
+  local out
+  out=$(required_keys "$REPO_ROOT/env/miniflux.env.example" | sort | tr -d '\r' | tr '\n' ' ')
+  assert_eq "ADMIN_PASSWORD ADMIN_USERNAME DATABASE_URL " "$out" "miniflux"
+  out=$(required_keys "$REPO_ROOT/env/miniflux-db.env.example" | tr -d '\r')
+  assert_eq "POSTGRES_PASSWORD" "$out" "miniflux-db"
+  assert_eq "" "$(env_get ADMIN_PASSWORD "$REPO_ROOT/env/miniflux.env.example")" "ADMIN_PASSWORD пуст"
+}
+
+T4_6_install_reader_dies_when_openssl_gives_nothing() {
+  load_lib
+  reader_secrets
+  stub openssl 'exit 0'
+  local rc=0
+  ( install_reader ) >/dev/null 2>&1 || rc=$?
+  [[ "$rc" -ne 0 ]] || _fail "код 0 при пустом выводе openssl"
+  assert_eq "" "$(env_get POSTGRES_PASSWORD "$SECRETS_DIR/miniflux-db.env")" "POSTGRES_PASSWORD"
+  assert_eq "" "$(env_get DATABASE_URL "$SECRETS_DIR/miniflux.env")" "DATABASE_URL"
+}
+
+# stub_install - install без root: каталоги и копия файла, -m, -o и -g не применяются.
+stub_install() {
+  stub install 'dir=0 args=()
+while [ $# -gt 0 ]; do
+  case "$1" in
+    -d) dir=1 ;;
+    -m | -o | -g) shift ;;
+    *) args+=("$1") ;;
+  esac
+  shift
+done
+if [ "$dir" = 1 ]; then mkdir -p "${args[@]}"; else cp "${args[0]}" "${args[1]}"; fi'
+}
+
+T4_7_install_service_miniflux_then_db_fills_password_and_url() {
+  load_lib
+  stub_install
+  # Порядок как в install.sh и update.sh: по алфавиту, miniflux раньше miniflux-db.
+  install_service miniflux >/dev/null
+  install_service miniflux-db >/dev/null
+  local pw url
+  pw=$(env_get POSTGRES_PASSWORD "$SECRETS_DIR/miniflux-db.env")
+  [[ "$pw" =~ ^[0-9a-f]{48}$ ]] || _fail "пароль не 48 hex-символов: [$pw]"
+  url=$(env_get DATABASE_URL "$SECRETS_DIR/miniflux.env")
+  assert_eq "postgres://miniflux:$pw@miniflux-db/miniflux?sslmode=disable" "$url" "DATABASE_URL"
+}
+
+T4_5_every_stack_dir_is_registered_and_reader_is_auto() {
+  load_lib
+  local dir name entry found reader=""
+  for dir in "$REPO_ROOT"/stacks/*/; do
+    name=$(basename "$dir")
+    found=""
+    for entry in "${STACKS[@]}"; do
+      [[ "${entry%% *}" == "$name" ]] && found=$entry
+    done
+    [[ -n "$found" ]] || _fail "stacks/$name нет в STACKS"
+  done
+  for entry in "${STACKS[@]}"; do
+    [[ "${entry%% *}" == reader ]] && reader=$entry
+  done
+  assert_eq "reader auto $HOMELAB_ENV" "$reader" "строка reader"
+}
+
+# stub_notify - notify подменяется после source: lib.sh задаёт свой. Вызов N пишет $TMP/notify/N.txt и N.event.
+stub_notify() {
+  mkdir -p "$TMP/notify"
+  notify() {
+    local n
+    n=$(find "$TMP/notify" -name '*.txt' | wc -l | tr -d ' ')
+    n=$((n + 1))
+    printf '%s\n' "$1" >"$TMP/notify/$n.txt"
+    printf '%s' "${2:-}" >"$TMP/notify/$n.event"
+  }
+}
+
+notify_count() { find "$TMP/notify" -name '*.txt' | wc -l | tr -d ' '; }
+
+# stub_curl_args - curl пишет в $CURL_LOG свои аргументы (ARG ...) и содержимое файлов "@путь" (HDR ...).
+stub_curl_args() {
+  export CURL_LOG="$TMP/curl.log"
+  stub curl 'for a in "$@"; do
+  printf "ARG %s\n" "$a" >>"$CURL_LOG"
+  case "$a" in @*) printf "HDR %s\n" "$(cat "${a#@}")" >>"$CURL_LOG" ;; esac
+done
+echo "[]"'
+}
+
+T8_1_fail_once_notifies_once_and_logs_every_time() {
+  load_lib
+  stub_notify
+  local out
+  out=$( { fail_once k "сбой"; fail_once k "сбой"; } 2>&1 )
+  assert_eq 1 "$(notify_count)" "вызовов notify"
+  assert_eq "сбой" "$(cat "$TMP/notify/1.txt")" "текст"
+  assert_eq 2 "$(grep -c 'ошибка: сбой' <<<"$out")" "строк в журнале"
+  assert_file "$STATE_DIR/failed-k"
+}
+
+T8_2_clear_fail_notifies_once_and_removes_flag() {
+  load_lib
+  stub_notify
+  touch "$STATE_DIR/failed-k"
+  clear_fail k "снова работает"
+  clear_fail k "снова работает"
+  assert_eq 1 "$(notify_count)" "вызовов notify"
+  assert_eq "снова работает" "$(cat "$TMP/notify/1.txt")" "текст"
+  assert_no_file "$STATE_DIR/failed-k"
+}
+
+T8_3_miniflux_get_without_key_returns_2_reminds_once_and_skips_curl() {
+  load_lib
+  stub_notify
+  stub_curl_args
+  printf 'ADMIN_USERNAME=admin\n' >"$SECRETS_DIR/miniflux.env"
+  local rc1=0 rc2=0 out1 out2
+  out1=$(miniflux_get /v1/feeds 2>&1) || rc1=$?
+  out2=$(miniflux_get /v1/feeds 2>&1) || rc2=$?
+  assert_eq 2 "$rc1" "код первого вызова"
+  assert_eq 2 "$rc2" "код второго вызова"
+  assert_contains "$out1" "MINIFLUX_API_KEY" "журнал"
+  assert_contains "$out2" "MINIFLUX_API_KEY" "журнал"
+  assert_eq 1 "$(notify_count)" "вызовов notify"
+  assert_contains "$(cat "$TMP/notify/1.txt")" "MINIFLUX_API_KEY"
+  assert_file "$STATE_DIR/failed-miniflux-key"
+  assert_no_file "$CURL_LOG"
+}
+
+T8_4_miniflux_get_sends_key_in_header_file_not_in_arguments() {
+  load_lib
+  stub_notify
+  stub_curl_args
+  printf 'MINIFLUX_API_KEY=k123\n' >"$SECRETS_DIR/miniflux.env"
+  printf 'LAN_IP=10.0.0.5\n' >>"$HOMELAB_ENV"
+  export LAN_IP=10.0.0.5
+  miniflux_get /v1/feeds >/dev/null
+  local calls args
+  calls=$(cat "$CURL_LOG")
+  args=$(grep '^ARG ' "$CURL_LOG")
+  assert_contains "$calls" "ARG http://10.0.0.5:8070/v1/feeds" "адрес"
+  assert_contains "$calls" "HDR X-Auth-Token: k123" "заголовок"
+  [[ "$args" != *k123* ]] || _fail "ключ виден в аргументах curl: $args"
+  assert_eq 0 "$(notify_count)" "вызовов notify"
+}
+
+T8_5_miniflux_get_with_key_clears_reminder_flag_and_calls_curl() {
+  load_lib
+  stub_notify
+  stub_curl_args
+  printf 'MINIFLUX_API_KEY=k123\n' >"$SECRETS_DIR/miniflux.env"
+  touch "$STATE_DIR/failed-miniflux-key"
+  miniflux_get /v1/feeds >/dev/null
+  assert_no_file "$STATE_DIR/failed-miniflux-key"
+  assert_eq 1 "$(notify_count)" "вызовов notify"
+  assert_contains "$(cat "$TMP/notify/1.txt")" "MINIFLUX_API_KEY задан"
+  assert_file "$CURL_LOG"
+}
+
+test_case T1_3_postgres_dir_is_db_and_postgres T1_3_postgres_dir_is_db_and_postgres
+test_case T1_4_sqlite_dir_is_db_not_postgres T1_4_sqlite_dir_is_db_not_postgres
+test_case T1_5_empty_or_missing_dir_has_no_db_and_is_silent T1_5_empty_or_missing_dir_has_no_db_and_is_silent
+test_case T1_6_pre_update_dbs_includes_postgres_dependency T1_6_pre_update_dbs_includes_postgres_dependency
+test_case T1_7_pre_update_dbs_own_sqlite_only_and_ignores_plain_dependency T1_7_pre_update_dbs_own_sqlite_only_and_ignores_plain_dependency
+test_case T4_1_install_reader_generates_password_and_database_url T4_1_install_reader_generates_password_and_database_url
+test_case T4_2_install_reader_twice_keeps_password_and_url T4_2_install_reader_twice_keeps_password_and_url
+test_case T4_3_install_reader_without_db_env_changes_nothing T4_3_install_reader_without_db_env_changes_nothing
+test_case T4_4_reader_examples_declare_required_keys T4_4_reader_examples_declare_required_keys
+test_case T4_5_every_stack_dir_is_registered_and_reader_is_auto T4_5_every_stack_dir_is_registered_and_reader_is_auto
+test_case T4_6_install_reader_dies_when_openssl_gives_nothing T4_6_install_reader_dies_when_openssl_gives_nothing
+test_case T4_7_install_service_miniflux_then_db_fills_password_and_url T4_7_install_service_miniflux_then_db_fills_password_and_url
+test_case T8_1_fail_once_notifies_once_and_logs_every_time T8_1_fail_once_notifies_once_and_logs_every_time
+test_case T8_2_clear_fail_notifies_once_and_removes_flag T8_2_clear_fail_notifies_once_and_removes_flag
+test_case T8_3_miniflux_get_without_key_returns_2_reminds_once_and_skips_curl T8_3_miniflux_get_without_key_returns_2_reminds_once_and_skips_curl
+test_case T8_4_miniflux_get_sends_key_in_header_file_not_in_arguments T8_4_miniflux_get_sends_key_in_header_file_not_in_arguments
+test_case T8_5_miniflux_get_with_key_clears_reminder_flag_and_calls_curl T8_5_miniflux_get_with_key_clears_reminder_flag_and_calls_curl
+tests_done

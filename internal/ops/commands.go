@@ -13,6 +13,7 @@ import (
 	"unicode/utf8"
 
 	"homelab/internal/docker"
+	"homelab/internal/stacks"
 )
 
 const (
@@ -307,7 +308,7 @@ func (s *Service) cmdStatus(ctx context.Context) Reply {
 			continue
 		}
 		sort.Slice(cs, func(i, j int) bool { return cs[i].Name() < cs[j].Name() })
-		b.WriteString("📦 " + p + "\n")
+		b.WriteString("📦 " + p + " · " + stacks.Kind(p) + "\n")
 		for _, c := range cs {
 			icon, line := s.stateLine(ctx, c)
 			fmt.Fprintf(&b, "%s %s — %s · %s\n", icon, c.Name(), line, s.version(ctx, c))

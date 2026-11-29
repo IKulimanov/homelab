@@ -1,0 +1,24 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  Step 4: feeds served by your own RSSHub. Import only after the RSSHub container is running.
+  Host http://rsshub:1200 assumes the compose service is named "rsshub" (default RSSHub port 1200)
+  and that Miniflux runs with FETCHER_ALLOW_PRIVATE_NETWORKS=1. Change the host if yours differs.
+  Not verified: the /anthropic/news route on your instance and the username "seeallochnaya".
+-->
+<opml version="2.0">
+  <head>
+    <title>home-reader: feeds via own RSSHub</title>
+    <dateCreated>Sun, 29 Nov 2026 07:00:00 GMT</dateCreated>
+  </head>
+  <body>
+    <outline text="1. AI" title="1. AI">
+      <outline type="rss" text="Anthropic News" title="Anthropic News" xmlUrl="http://rsshub:1200/anthropic/news" htmlUrl="https://www.anthropic.com/news"/>
+      <outline type="rss" text="Telegram: Сиолошная" title="Telegram: Сиолошная" xmlUrl="http://rsshub:1200/telegram/channel/seeallochnaya" htmlUrl="https://t.me/s/seeallochnaya"/>
+      <outline type="rss" text="Telegram: addmeto" title="Telegram: addmeto" xmlUrl="http://rsshub:1200/telegram/channel/addmeto" htmlUrl="https://t.me/s/addmeto"/>
+    </outline>
+    <outline text="8. Central Asia / Telecom" title="8. Central Asia / Telecom">
+      <outline type="rss" text="Telegram: Tokhum" title="Telegram: Tokhum" xmlUrl="http://rsshub:1200/telegram/channel/tokhumcom" htmlUrl="https://t.me/s/tokhumcom"/>
+      <outline type="rss" text="Telegram: The Tech" title="Telegram: The Tech" xmlUrl="http://rsshub:1200/telegram/channel/thetechkz" htmlUrl="https://t.me/s/thetechkz"/>
+    </outline>
+  </body>
+</opml>

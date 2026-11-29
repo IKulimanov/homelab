@@ -106,7 +106,7 @@ func newFixture(t *testing.T) *fixture {
 	}
 	f.svc = New(Config{
 		ChatID:     ownChat,
-		Projects:   []string{"platform", "apps", "media-stack"},
+		Projects:   []string{"platform", "apps", "media-stack", "reader"},
 		Protected:  []string{"ops-bot"},
 		Location:   time.UTC,
 		Thresholds: DefaultThresholds(),
@@ -431,5 +431,44 @@ func TestPanelCommandSendsLinkWithoutPreview(t *testing.T) {
 	r := f.svc.Handle(context.Background(), ownChat, "/panel")
 	if !strings.Contains(r[0].Text, "http://192.168.1.50:8800/login?t=abc") || !r[0].NoPreview {
 		t.Fatalf("ответ %+v", r[0])
+	}
+}
+
+// T7.1: заголовок стека в /status несёт категорию, контейнер стоит под заголовком своего стека.
+func TestT7_1_StatusHeadersCarryStackKind(t *testing.T) {
+	f := newFixture(t)
+	c := container("c4", "miniflux", "reader")
+	f.docker.containers = append(f.docker.containers, c)
+	var in docker.Inspect
+	in.State.Running = true
+	in.State.StartedAt = f.now.Add(-time.Hour)
+	f.docker.inspect[c.ID] = in
+
+	r := f.svc.Handle(context.Background(), ownChat, "/status")
+	if len(r) == 0 {
+		t.Fatal("нет ответа на /status")
+	}
+	headers := map[string]string{}
+	var current string
+	under := map[string]string{} // контейнер -> заголовок, под которым он стоит
+	for _, line := range strings.Split(r[0].Text, "\n") {
+		if strings.HasPrefix(line, "📦 ") {
+			current = strings.Fields(strings.TrimPrefix(line, "📦 "))[0]
+			headers[current] = line
+			continue
+		}
+		for _, name := range []string{"ops-bot", "budget-bot", "miniflux"} {
+			if strings.Contains(line, " "+name+" ") {
+				under[name] = current
+			}
+		}
+	}
+	for stack, kind := range map[string]string{"platform": "служебные", "apps": "свои", "reader": "внешние"} {
+		if h, ok := headers[stack]; !ok || !strings.Contains(h, kind) {
+			t.Errorf("заголовок %s: %q, нужна категория %q", stack, h, kind)
+		}
+	}
+	if under["miniflux"] != "reader" || under["budget-bot"] != "apps" || under["ops-bot"] != "platform" {
+		t.Errorf("контейнеры под заголовками: %v", under)
 	}
 }

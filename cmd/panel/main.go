@@ -70,7 +70,7 @@ func server(log *slog.Logger) (*panel.Server, error) {
 			DBCopy:  filepath.Join(srv, "panel/data/db-backups"),
 			OpsDB:   filepath.Join(srv, "ops-bot/data/ops.db"),
 		},
-		Projects: list(envOr("PANEL_PROJECTS", "platform,apps,media-stack")),
+		Projects: list(envOr("PANEL_PROJECTS", "platform,apps,media-stack,reader")),
 		Self:     envOr("PANEL_SELF", "panel"),
 		URL:      os.Getenv("PANEL_URL"),
 		Token:    os.Getenv("PANEL_TOKEN"),

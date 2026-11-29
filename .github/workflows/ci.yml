@@ -12,6 +12,10 @@ jobs:
       - uses: actions/checkout@v7
       - name: shellcheck
         run: shellcheck -x scripts/*.sh
+      - name: тесты скриптов
+        run: |
+          shellcheck -x scripts/tests/*.sh
+          bash scripts/tests/run.sh
       - name: compose-файлы читаются
         # Файлы секретов не нужны: в compose они required: false.
         run: |
@@ -21,6 +25,7 @@ jobs:
           docker compose -f stacks/platform/compose.yaml --env-file /tmp/homelab.env config -q
           docker compose -f stacks/apps/compose.yaml --env-file /tmp/homelab.env config -q
           docker compose -f stacks/media/compose.yaml --env-file /tmp/media.env config -q
+          docker compose -f stacks/reader/compose.yaml --env-file /tmp/homelab.env config -q
       - name: new-service.sh даёт рабочий compose
         run: |
           cp -r . /tmp/check && cd /tmp/check

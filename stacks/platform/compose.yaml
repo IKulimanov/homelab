@@ -94,7 +94,7 @@ services:
     container_name: dozzle
     stop_grace_period: 10s
     environment:
-      # Только контейнеры из compose-проектов: platform, apps, media-stack.
+      # Только контейнеры из compose-проектов: platform, apps, media-stack, reader.
       DOZZLE_FILTER: label=com.docker.compose.project
       DOZZLE_NO_ANALYTICS: "true"
     volumes:
