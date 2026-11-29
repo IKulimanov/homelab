@@ -132,11 +132,6 @@ done_line() {
   fi
 }
 
-# has_db SVC — есть ли у сервиса база, которую нужно сохранить до обновления.
-has_db() {
-  find "$SRV_DIR/$1/data" -maxdepth 1 -name '*.db' 2>/dev/null | grep -q .
-}
-
 # verify STACK ENV SVC — работает ли сервис после пересоздания. Печатает итог одной строкой.
 verify() {
   local stack=$1 env_file=$2 svc=$3 cid state
@@ -202,9 +197,11 @@ $(tail -n 3 "$STATE_DIR/pull-$stack.err")"
   # Флаг от старых таймеров: сбой отмечался, чтобы не повторять сообщение.
   rm -f "$STATE_DIR/failed-pull-$stack"
 
-  local changes target reason flag from to
+  local changes target reason flag from to model db dbs backup_ok
   changes=$(changed_services "$stack" "$env_file")
   [[ -n "$changes" ]] || return 0
+  # Модель нужна pre_update_dbs: по depends_on видно, какие базы PostgreSQL мигрирует сервис.
+  model=$(compose "$stack" "$env_file" config --format json)
 
   # Список читается из fd 3: docker и sqlite3 внутри цикла не должны съесть его со stdin.
   while read -r svc target reason <&3; do
@@ -218,7 +215,13 @@ $(tail -n 3 "$STATE_DIR/pull-$stack.err")"
     old_cid=$(compose "$stack" "$env_file" ps -q "$svc")
     old_id=$(image_of "$stack" "$env_file" "$svc")
     from=$(short_version "$old_id")
-    if has_db "$svc" && ! "$HOMELAB_DIR/scripts/backup.sh" "$svc" pre-update; then
+    # Массив, а не while read: в цикле backup.sh и docker exec могли бы съесть список со stdin.
+    mapfile -t dbs < <(pre_update_dbs "$svc" "$model")
+    backup_ok=1
+    for db in "${dbs[@]}"; do
+      "$HOMELAB_DIR/scripts/backup.sh" "$db" pre-update || { backup_ok=0; break; }
+    done
+    if [[ $backup_ok -eq 0 ]]; then
       report+=("❌ $svc не обновлён: не сделалась копия базы
    👉 Проверь диск копий: journalctl -t update.sh -n 50")
       history "$stack" "$svc" "$from" "$from" fail "$reason" "не удалось сделать копию базы"

@@ -132,6 +132,29 @@ short_version() {
 # secrets_file NAME — файл секретов сервиса или стека.
 secrets_file() { echo "$SECRETS_DIR/$1.env"; }
 
+# is_postgres SVC — данные сервиса - каталог PostgreSQL. Глубина 3: postgres:18 кладёт кластер в <том>/18/docker.
+is_postgres() {
+  find "$SRV_DIR/$1/data" -maxdepth 3 -name PG_VERSION -print -quit 2>/dev/null | grep -q .
+}
+
+# has_db SVC — есть ли у сервиса база, которую нужно сохранить: SQLite (*.db) или PostgreSQL.
+has_db() {
+  find "$SRV_DIR/$1/data" -maxdepth 1 -name '*.db' -print -quit 2>/dev/null | grep -q . || is_postgres "$1"
+}
+
+# pre_update_dbs SVC MODEL — сервисы, копию баз которых снять до обновления SVC: он сам, если у него база, и его
+# зависимости из depends_on с PostgreSQL. Схему PostgreSQL мигрирует сервис-клиент (miniflux), а не контейнер базы.
+# MODEL — вывод compose config --format json. Пустой вывод - не ошибка: копировать нечего.
+pre_update_dbs() {
+  local svc=$1 model=$2 dep
+  if has_db "$svc"; then echo "$svc"; fi
+  # tr: jq в Git Bash под Windows печатает CRLF.
+  while read -r dep; do
+    if [[ -n "$dep" ]] && is_postgres "$dep"; then echo "$dep"; fi
+  done < <(jq -r --arg s "$svc" '.services[$s].depends_on // {} | keys[]' <<<"$model" | tr -d '\r')
+  return 0
+}
+
 # env_set KEY VALUE FILE — записать значение ключа, заменив прежнее. Комментарии и порядок строк сохраняются,
 # владелец и права файла тоже: панель (65532) должна и дальше его править.
 env_set() {
