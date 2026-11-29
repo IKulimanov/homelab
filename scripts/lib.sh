@@ -279,6 +279,7 @@ install_service() {
       ;;
     nutrition-assistant) install_nutrition ;;
     miniflux | miniflux-db) install_reader ;;
+    letterfeed) install_letterfeed ;;
   esac
   log "$svc: каталоги готовы"
 }
@@ -332,6 +333,20 @@ install_reader() {
     env_set POSTGRES_PASSWORD "$pw" "$db_env"
   fi
   env_default DATABASE_URL "postgres://miniflux:${pw}@miniflux-db/miniflux?sslmode=disable" "$app_env"
+}
+
+# install_letterfeed - ключ подписи сессий веб-интерфейса LetterFeed: генерируется один раз и руками не вводится.
+# Без него вход по LETTERFEED_AUTH_PASSWORD отвечает ошибкой 500. Заданный ключ не меняется: смена ключа
+# только завершает открытые сессии.
+install_letterfeed() {
+  local env_file key
+  env_file=$(secrets_file letterfeed)
+  [[ -e "$env_file" ]] || return 0
+  [[ -z "$(env_get LETTERFEED_SECRET_KEY "$env_file")" ]] || return 0
+  if ! key=$(openssl rand -hex 32) || [[ -z "$key" ]]; then
+    die "openssl rand не выдал ключ LETTERFEED_SECRET_KEY"
+  fi
+  env_set LETTERFEED_SECRET_KEY "$key" "$env_file"
 }
 
 # miniflux_get PATH - GET к API Miniflux, тело ответа в stdout. Код 2 - не задан MINIFLUX_API_KEY, запроса не было;
