@@ -440,6 +440,8 @@ main() {
   fi
   case "$POLICY" in auto|all) ;; *) die "политика: auto или all" ;; esac
 
+  deploy_branch_ok || exit 1
+
   if git -C "$HOMELAB_DIR" pull --ff-only --quiet 2>"$STATE_DIR/git.err"; then
     clear_fail git "✅ git pull снова работает, compose-файлы свежие."
   else

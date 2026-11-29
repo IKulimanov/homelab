@@ -6,6 +6,20 @@ on:
   pull_request:
 
 jobs:
+  # Идёт на каждом pull request, в отличие от build.yml с фильтром по путям: этот job можно сделать
+  # обязательной проверкой для merge в main.
+  go:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+      - name: vet и тесты
+        run: |
+          go vet ./...
+          go test ./...
+
   scripts:
     runs-on: ubuntu-latest
     steps:
