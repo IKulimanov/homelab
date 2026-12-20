@@ -9,3 +9,6 @@
 
 # Собранная команда say.
 alice/bin/
+
+# Готовые mp3 от ElevenLabs.
+alice/cache/

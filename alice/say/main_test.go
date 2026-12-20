@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -36,7 +37,7 @@ func TestRunWritesPhrase(t *testing.T) {
 		return time.Date(2026, 12, 20, 16, 5, 9, 0, time.FixedZone("Bishkek", 6*60*60))
 	}
 
-	if err := run(context.Background(), []string{"привет"}, open, now); err != nil {
+	if err := (app{open: open, now: now, out: io.Discard}).run(context.Background(), []string{"привет"}); err != nil {
 		t.Fatal(err)
 	}
 	if body.TableName != "phrases" {
@@ -63,7 +64,7 @@ func TestRunRejectsBadText(t *testing.T) {
 				t.Error("дошло до базы")
 				return nil, nil
 			}
-			if err := run(context.Background(), args, open, time.Now); err == nil {
+			if err := (app{open: open, now: time.Now, out: io.Discard}).run(context.Background(), args); err == nil {
 				t.Error("ошибки нет")
 			}
 		})
@@ -78,7 +79,7 @@ func TestRunReportsStoreError(t *testing.T) {
 	open := func(context.Context) (*docStore, error) {
 		return &docStore{endpoint: srv.URL, client: srv.Client()}, nil
 	}
-	err := run(context.Background(), []string{"привет"}, open, time.Now)
+	err := app{open: open, now: time.Now, out: io.Discard}.run(context.Background(), []string{"привет"})
 	if err == nil || !strings.Contains(err.Error(), "403") {
 		t.Errorf("ошибка %v, нужен код 403", err)
 	}
