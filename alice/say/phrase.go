@@ -18,7 +18,9 @@ const maxRunes = 1024
 var effects = []string{"behind_the_wall", "hamster", "megaphone", "pitch_down", "psychodelic", "pulse", "train_announce"}
 
 var usage = `say [флаги] "текст"
-  --voice <голос>  alice (по умолчанию) или eleven - голос персонажа из ElevenLabs
+  --voice <голос>       alice (по умолчанию) или eleven - голос персонажа из ElevenLabs
+  --generate <задание>  вместо текста: реплику напишет Gemini в роли персонажа
+  --persona <имя>       персонаж из alice/personas, по умолчанию chef
 
 Только с --voice alice:
   --effect <имя>   эффект на всю фразу: ` + strings.Join(effects, ", ") + `
@@ -27,7 +29,6 @@ var usage = `say [флаги] "текст"
   --raw            в тексте уже есть разметка tts: ударения, паузы, теги
 
 Только с --voice eleven, в тексте можно писать пометки [sighs], [sarcastic]:
-  --persona <имя>  персонаж из alice/personas, по умолчанию chef
   --preview        проиграть звук на компьютере и ничего не отправлять`
 
 const (
@@ -50,7 +51,19 @@ var (
 	spaceBeforePunct = regexp.MustCompile(`\s+([,.!?:;])`)
 )
 
-// request - разобранная команда. Для eleven TTS пуст: тег со звуком появится после загрузки в Диалоги.
+// options - разобранная команда: либо text, либо задание generate.
+type options struct {
+	voice    string
+	effect   string
+	sound    string // полное имя из библиотеки Диалогов
+	raw      bool
+	persona  string
+	preview  bool
+	generate string
+	text     string
+}
+
+// request - фраза, готовая к отправке. Для eleven TTS пуст: тег со звуком появится после загрузки в Диалоги.
 type request struct {
 	phrase
 	Speech  string // текст для ElevenLabs вместе с пометками
@@ -58,45 +71,72 @@ type request struct {
 	Preview bool
 }
 
-// parsePhrase разбирает аргументы say и собирает фразу: text для экрана без разметки и tts для голоса.
-func parsePhrase(args []string) (request, error) {
+// parseOptions проверяет всё, что можно проверить без сети.
+func parseOptions(args []string) (options, error) {
+	var o options
 	fs := flag.NewFlagSet("say", flag.ContinueOnError)
 	fs.SetOutput(io.Discard)
-	voice := fs.String("voice", voiceAlice, "")
-	effect := fs.String("effect", "", "")
-	sound := fs.String("sound", "", "")
-	raw := fs.Bool("raw", false, "")
-	persona := fs.String("persona", "chef", "")
-	preview := fs.Bool("preview", false, "")
+	fs.StringVar(&o.voice, "voice", voiceAlice, "")
+	fs.StringVar(&o.effect, "effect", "", "")
+	fs.StringVar(&o.sound, "sound", "", "")
+	fs.BoolVar(&o.raw, "raw", false, "")
+	fs.StringVar(&o.persona, "persona", "chef", "")
+	fs.BoolVar(&o.preview, "preview", false, "")
+	fs.StringVar(&o.generate, "generate", "", "")
 	if err := fs.Parse(args); err != nil {
-		return request{}, fmt.Errorf("флаги: %w", err)
-	}
-	if fs.NArg() != 1 {
-		return request{}, errors.New(`нужен один текст в кавычках, флаги стоят перед текстом: say --effect megaphone "Ужин готов"`)
+		return options{}, fmt.Errorf("флаги: %w", err)
 	}
 
-	switch *voice {
-	case voiceAlice:
-		if *preview {
-			return request{}, errors.New("--preview работает только с --voice eleven")
-		}
-		p, err := alicePhrase(fs.Arg(0), *effect, *sound, *raw)
-		return request{phrase: p}, err
-	case voiceEleven:
-		if *effect != "" || *sound != "" || *raw {
-			return request{}, errors.New("--effect, --sound и --raw работают только с --voice alice")
-		}
-		speech := strings.TrimSpace(fs.Arg(0))
-		text, err := elevenText(speech)
-		if err != nil {
-			return request{}, err
-		}
-		return request{
-			phrase: phrase{Text: text, Voice: voiceEleven}, Speech: speech, Persona: *persona, Preview: *preview,
-		}, nil
-	default:
-		return request{}, fmt.Errorf("нет голоса %q, есть: %s, %s", *voice, voiceAlice, voiceEleven)
+	o.generate = strings.TrimSpace(o.generate)
+	switch {
+	case o.generate != "" && fs.NArg() > 0:
+		return options{}, errors.New("с --generate текст не нужен: его напишет Gemini")
+	case o.generate != "" && o.raw:
+		return options{}, errors.New("--raw не сочетается с --generate: разметку расставит Gemini")
+	case o.generate == "" && fs.NArg() != 1:
+		return options{}, errors.New(`нужен один текст в кавычках, флаги стоят перед текстом: say --effect megaphone "Ужин готов"`)
 	}
+	o.text = fs.Arg(0)
+
+	switch o.voice {
+	case voiceAlice:
+		if o.preview {
+			return options{}, errors.New("--preview работает только с --voice eleven")
+		}
+	case voiceEleven:
+		if o.effect != "" || o.sound != "" || o.raw {
+			return options{}, errors.New("--effect, --sound и --raw работают только с --voice alice")
+		}
+	default:
+		return options{}, fmt.Errorf("нет голоса %q, есть: %s, %s", o.voice, voiceAlice, voiceEleven)
+	}
+	if o.effect != "" && !slices.Contains(effects, o.effect) {
+		return options{}, fmt.Errorf("нет эффекта %q, есть: %s", o.effect, strings.Join(effects, ", "))
+	}
+	if o.sound != "" {
+		name, err := fullSoundName(o.sound)
+		if err != nil {
+			return options{}, err
+		}
+		o.sound = name
+	}
+	return o, nil
+}
+
+// request собирает фразу: text для экрана без разметки и то, что прозвучит.
+func (o options) request(input string) (request, error) {
+	if o.voice == voiceAlice {
+		p, err := alicePhrase(input, o.effect, o.sound, o.raw)
+		return request{phrase: p}, err
+	}
+	speech := strings.TrimSpace(input)
+	text, err := elevenText(speech)
+	if err != nil {
+		return request{}, err
+	}
+	return request{
+		phrase: phrase{Text: text, Voice: voiceEleven}, Speech: speech, Persona: o.persona, Preview: o.preview,
+	}, nil
 }
 
 // elevenText убирает из текста пометки ElevenLabs: на экране они не нужны.
@@ -134,17 +174,10 @@ func alicePhrase(input, effect, sound string, raw bool) (phrase, error) {
 	}
 
 	if effect != "" {
-		if !slices.Contains(effects, effect) {
-			return phrase{}, fmt.Errorf("нет эффекта %q, есть: %s", effect, strings.Join(effects, ", "))
-		}
 		tts = `<speaker effect="` + effect + `">` + tts + `<speaker effect="-">`
 	}
 	if sound != "" {
-		name, err := fullSoundName(sound)
-		if err != nil {
-			return phrase{}, err
-		}
-		tts = `<speaker audio="` + name + `.opus"> ` + tts
+		tts = `<speaker audio="` + sound + `.opus"> ` + tts
 	}
 	// Теги звуков Диалоги в лимит не считают, про теги эффектов такой оговорки нет.
 	if n := utf8.RuneCountInString(strings.TrimSpace(audioTag.ReplaceAllString(tts, ""))); n > maxRunes {

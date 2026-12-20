@@ -80,3 +80,11 @@ func TestParsePhraseRejects(t *testing.T) {
 		})
 	}
 }
+
+func parsePhrase(args []string) (request, error) {
+	o, err := parseOptions(args)
+	if err != nil {
+		return request{}, err
+	}
+	return o.request(o.text)
+}

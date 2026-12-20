@@ -128,7 +128,7 @@ func TestSpeechErrorsLeaveNoCache(t *testing.T) {
 func TestLoadPersona(t *testing.T) {
 	dir := t.TempDir()
 	for name, text := range map[string]string{
-		"chef":  "---\r\nvoice_id: abc123\r\nmodel: eleven_v4\r\n---\r\nВорчливый: но добрый.\r\n",
+		"chef":  "---\r\nvoice_id: abc123\r\nmodel: eleven_v4\r\ntext_model: gemini-3.5-flash-lite\r\n---\r\nВорчливый: но добрый.\r\n",
 		"empty": "---\nvoice_id:\nmodel: eleven_v4\n---\n",
 	} {
 		if err := os.WriteFile(filepath.Join(dir, name+".md"), []byte(text), 0o600); err != nil {
@@ -136,7 +136,9 @@ func TestLoadPersona(t *testing.T) {
 		}
 	}
 	p, err := loadPersona(dir, "chef")
-	if err != nil || p != (persona{VoiceID: "abc123", Model: "eleven_v4"}) {
+	if err != nil || p != (persona{
+		VoiceID: "abc123", Model: "eleven_v4", TextModel: "gemini-3.5-flash-lite", Character: "Ворчливый: но добрый.",
+	}) {
 		t.Errorf("персонаж %+v, %v", p, err)
 	}
 	for name, want := range map[string]string{"empty": "voice_id", "nobody": "nobody", "../chef": "имя персонажа"} {

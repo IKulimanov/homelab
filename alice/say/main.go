@@ -26,7 +26,7 @@ const settingsFile = ".env"
 func main() {
 	ctx, cancel := context.WithTimeout(context.Background(), timeout)
 	defer cancel()
-	err := app{open: openStore, speak: speak, upload: upload, play: play, now: time.Now, out: os.Stdout}.run(ctx, os.Args[1:])
+	err := app{open: openStore, write: write, speak: speak, upload: upload, play: play, now: time.Now, out: os.Stdout}.run(ctx, os.Args[1:])
 	if errors.Is(err, flag.ErrHelp) {
 		fmt.Println(usage)
 		return
@@ -39,6 +39,7 @@ func main() {
 
 type app struct {
 	open   func(context.Context) (*docStore, error)
+	write  func(ctx context.Context, persona, voice, task string) (line string, err error)
 	speak  func(ctx context.Context, persona, text string) (path string, err error)
 	upload func(ctx context.Context, path string) (sound, error)
 	play   func(path string) error
@@ -48,7 +49,16 @@ type app struct {
 
 // run открывает хранилище только после проверки текста: на неверный ввод не нужны ни сеть, ни yc.
 func (a app) run(ctx context.Context, args []string) error {
-	req, err := parsePhrase(args)
+	o, err := parseOptions(args)
+	if err != nil {
+		return err
+	}
+	var req request
+	if o.generate != "" {
+		req, err = a.generated(ctx, o)
+	} else {
+		req, err = o.request(o.text)
+	}
 	if err != nil {
 		return err
 	}
@@ -59,6 +69,9 @@ func (a app) run(ctx context.Context, args []string) error {
 		}
 		if req.Preview {
 			_, _ = fmt.Fprintln(a.out, "Звук:", path)
+			if o.generate != "" {
+				_, _ = fmt.Fprintf(a.out, "Отправить эту реплику:\n%s\n", sendCommand(req))
+			}
 			return a.play(path)
 		}
 		s, err := a.upload(ctx, path)
@@ -76,6 +89,58 @@ func (a app) run(ctx context.Context, args []string) error {
 	}
 	_, _ = fmt.Fprintln(a.out, "Готово. Скажи: Алиса, запусти навык Говорун Фёдор")
 	return nil
+}
+
+// generated просит реплику у Gemini. Нарушение правил - случайность, поэтому один повтор.
+func (a app) generated(ctx context.Context, o options) (request, error) {
+	o.raw = o.voice == voiceAlice
+	var broken error
+	for range 2 {
+		line, err := a.write(ctx, o.persona, o.voice, o.generate)
+		if err != nil {
+			return request{}, err
+		}
+		line = spaces.ReplaceAllString(line, " ")
+		req, err := o.request(line)
+		if err == nil {
+			err = errors.Join(checkGenerated(req), checkGeneratedSounds(line))
+		}
+		if err == nil {
+			_, _ = fmt.Fprintln(a.out, "Реплика:", strings.TrimSpace(line))
+			return req, nil
+		}
+		broken = err
+	}
+	return request{}, fmt.Errorf("Gemini дважды нарушил правила, повтори команду: %w", broken)
+}
+
+// sendCommand - команда PowerShell с той же репликой: звук возьмётся из кэша.
+func sendCommand(req request) string {
+	text := "'" + strings.ReplaceAll(req.Speech, "'", "''") + "'"
+	if strings.HasPrefix(req.Speech, "-") {
+		text = "-- " + text // иначе реплика с дефиса разберётся как флаг
+	}
+	return fmt.Sprintf("%s --voice eleven --persona %s %s", os.Args[0], req.Persona, text)
+}
+
+func write(ctx context.Context, name, voice, task string) (string, error) {
+	home, err := aliceDir()
+	if err != nil {
+		return "", err
+	}
+	p, err := loadPersona(filepath.Join(home, "personas"), name)
+	if err != nil {
+		return "", err
+	}
+	if p.TextModel == "" || p.Character == "" {
+		return "", fmt.Errorf("персонажу %s для --generate нужны text_model в шапке и характер под ней", name)
+	}
+	key, err := setting(home, "GEMINI_API_KEY")
+	if err != nil {
+		return "", err
+	}
+	g := &gemini{baseURL: geminiURL, key: key, client: http.DefaultClient}
+	return g.line(ctx, p, voice, task)
 }
 
 func speak(ctx context.Context, name, text string) (string, error) {
