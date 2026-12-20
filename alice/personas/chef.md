@@ -1,5 +1,5 @@
 ---
-voice_id:
+voice_id: JBFqnCBsd6RMkjVDRZzb
 model: eleven_v4
 ---
 
