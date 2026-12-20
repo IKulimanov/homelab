@@ -15,9 +15,10 @@ import (
 const idLayout = "2006-01-02T15:04:05.000000Z"
 
 type phrase struct {
-	Text  string
-	TTS   string
-	Voice string
+	Text    string
+	TTS     string
+	Voice   string
+	SoundID string // только у фраз eleven: по нему можно найти и удалить звук в Диалогах
 }
 
 // docStore пишет фразы в таблицу phrases через Document API базы YDB.
@@ -31,16 +32,17 @@ func (s *docStore) put(ctx context.Context, p phrase, at time.Time) error {
 	type attr struct {
 		S string `json:"S"`
 	}
-	body, err := json.Marshal(map[string]any{
-		"TableName": "phrases",
-		"Item": map[string]attr{
-			"feed":  {"station"},
-			"id":    {at.UTC().Format(idLayout)},
-			"text":  {p.Text},
-			"tts":   {p.TTS},
-			"voice": {p.Voice},
-		},
-	})
+	item := map[string]attr{
+		"feed":  {"station"},
+		"id":    {at.UTC().Format(idLayout)},
+		"text":  {p.Text},
+		"tts":   {p.TTS},
+		"voice": {p.Voice},
+	}
+	if p.SoundID != "" {
+		item["sound_id"] = attr{p.SoundID}
+	}
+	body, err := json.Marshal(map[string]any{"TableName": "phrases", "Item": item})
 	if err != nil {
 		return fmt.Errorf("запись фразы: %w", err)
 	}

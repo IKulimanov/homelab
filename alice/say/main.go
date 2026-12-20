@@ -26,7 +26,7 @@ const settingsFile = ".env"
 func main() {
 	ctx, cancel := context.WithTimeout(context.Background(), timeout)
 	defer cancel()
-	err := app{open: openStore, speak: speak, play: play, now: time.Now, out: os.Stdout}.run(ctx, os.Args[1:])
+	err := app{open: openStore, speak: speak, upload: upload, play: play, now: time.Now, out: os.Stdout}.run(ctx, os.Args[1:])
 	if errors.Is(err, flag.ErrHelp) {
 		fmt.Println(usage)
 		return
@@ -38,11 +38,12 @@ func main() {
 }
 
 type app struct {
-	open  func(context.Context) (*docStore, error)
-	speak func(ctx context.Context, persona, text string) (path string, err error)
-	play  func(path string) error
-	now   func() time.Time
-	out   io.Writer
+	open   func(context.Context) (*docStore, error)
+	speak  func(ctx context.Context, persona, text string) (path string, err error)
+	upload func(ctx context.Context, path string) (sound, error)
+	play   func(path string) error
+	now    func() time.Time
+	out    io.Writer
 }
 
 // run открывает хранилище только после проверки текста: на неверный ввод не нужны ни сеть, ни yc.
@@ -52,15 +53,19 @@ func (a app) run(ctx context.Context, args []string) error {
 		return err
 	}
 	if req.Voice == voiceEleven {
-		if !req.Preview {
-			return errors.New("отправка голоса eleven на Станцию ещё не готова, пока работает только --preview")
-		}
 		path, err := a.speak(ctx, req.Persona, req.Speech)
 		if err != nil {
 			return err
 		}
-		_, _ = fmt.Fprintln(a.out, "Звук:", path)
-		return a.play(path)
+		if req.Preview {
+			_, _ = fmt.Fprintln(a.out, "Звук:", path)
+			return a.play(path)
+		}
+		s, err := a.upload(ctx, path)
+		if err != nil {
+			return err
+		}
+		req.SoundID, req.TTS = s.ID, s.TTS
 	}
 	store, err := a.open(ctx)
 	if err != nil {
@@ -88,6 +93,23 @@ func speak(ctx context.Context, name, text string) (string, error) {
 	}
 	e := &eleven{baseURL: elevenURL, key: key, cacheDir: filepath.Join(home, "cache"), client: http.DefaultClient}
 	return e.speech(ctx, p, text)
+}
+
+func upload(ctx context.Context, path string) (sound, error) {
+	home, err := aliceDir()
+	if err != nil {
+		return sound{}, err
+	}
+	token, err := setting(home, "DIALOGS_OAUTH_TOKEN")
+	if err != nil {
+		return sound{}, err
+	}
+	skillID, err := setting(home, "SKILL_ID")
+	if err != nil {
+		return sound{}, err
+	}
+	d := &dialogs{baseURL: dialogsURL, token: token, skillID: skillID, client: http.DefaultClient, pause: time.Second}
+	return d.sound(ctx, path)
 }
 
 // play открывает mp3 в проигрывателе, который выбран в Windows, и не ждёт его закрытия.
