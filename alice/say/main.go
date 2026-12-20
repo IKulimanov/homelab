@@ -26,7 +26,7 @@ const settingsFile = ".env"
 func main() {
 	ctx, cancel := context.WithTimeout(context.Background(), timeout)
 	defer cancel()
-	err := app{open: openStore, write: write, speak: speak, upload: upload, play: play, now: time.Now, out: os.Stdout}.run(ctx, os.Args[1:])
+	err := app{open: openStore, write: write, speak: speak, upload: upload, dialogs: openDialogs, play: play, now: time.Now, out: os.Stdout}.run(ctx, os.Args[1:])
 	if errors.Is(err, flag.ErrHelp) {
 		fmt.Println(usage)
 		return
@@ -42,13 +42,18 @@ type app struct {
 	write  func(ctx context.Context, persona, voice, task string) (line string, err error)
 	speak  func(ctx context.Context, persona, text string) (path string, err error)
 	upload func(ctx context.Context, path string) (sound, error)
-	play   func(path string) error
-	now    func() time.Time
-	out    io.Writer
+	// dialogs нужен только say gc.
+	dialogs func() (*dialogs, error)
+	play    func(path string) error
+	now     func() time.Time
+	out     io.Writer
 }
 
 // run открывает хранилище только после проверки текста: на неверный ввод не нужны ни сеть, ни yc.
 func (a app) run(ctx context.Context, args []string) error {
+	if len(args) == 1 && args[0] == "gc" {
+		return a.gc(ctx)
+	}
 	o, err := parseOptions(args)
 	if err != nil {
 		return err
@@ -88,6 +93,28 @@ func (a app) run(ctx context.Context, args []string) error {
 		return err
 	}
 	_, _ = fmt.Fprintln(a.out, "Готово. Скажи: Алиса, запусти навык Говорун Фёдор")
+	return nil
+}
+
+// gc удаляет старые звуки из Диалогов. Звук последней фразы остаётся: Станция может попросить её снова.
+func (a app) gc(ctx context.Context) error {
+	d, err := a.dialogs()
+	if err != nil {
+		return err
+	}
+	store, err := a.open(ctx)
+	if err != nil {
+		return err
+	}
+	inUse, err := store.lastSound(ctx)
+	if err != nil {
+		return err
+	}
+	own, deleted, err := d.clean(ctx, inUse)
+	if err != nil {
+		return err
+	}
+	_, _ = fmt.Fprintf(a.out, "Звуков say в Диалогах: %d. Удалено звуков: %d\n", own, deleted)
 	return nil
 }
 
@@ -161,20 +188,27 @@ func speak(ctx context.Context, name, text string) (string, error) {
 }
 
 func upload(ctx context.Context, path string) (sound, error) {
-	home, err := aliceDir()
+	d, err := openDialogs()
 	if err != nil {
 		return sound{}, err
+	}
+	return d.sound(ctx, path)
+}
+
+func openDialogs() (*dialogs, error) {
+	home, err := aliceDir()
+	if err != nil {
+		return nil, err
 	}
 	token, err := setting(home, "DIALOGS_OAUTH_TOKEN")
 	if err != nil {
-		return sound{}, err
+		return nil, err
 	}
 	skillID, err := setting(home, "SKILL_ID")
 	if err != nil {
-		return sound{}, err
+		return nil, err
 	}
-	d := &dialogs{baseURL: dialogsURL, token: token, skillID: skillID, client: http.DefaultClient, pause: time.Second}
-	return d.sound(ctx, path)
+	return &dialogs{baseURL: dialogsURL, token: token, skillID: skillID, client: http.DefaultClient, pause: time.Second}, nil
 }
 
 // play открывает mp3 в проигрывателе, который выбран в Windows, и не ждёт его закрытия.

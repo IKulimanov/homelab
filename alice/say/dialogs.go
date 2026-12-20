@@ -11,10 +11,20 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"regexp"
+	"slices"
 	"time"
 )
 
-const dialogsURL = "https://dialogs.yandex.net"
+const (
+	dialogsURL = "https://dialogs.yandex.net"
+
+	// Столько новых звуков оставляет say gc.
+	keepSounds = 20
+)
+
+// Имена, под которыми загружает say: хэш фразы. Звуки, загруженные руками, say gc не трогает.
+var ownSound = regexp.MustCompile(`^[0-9a-f]{32}\.mp3$`)
 
 // sound - звук, загруженный в Диалоги, и тег, которым навык его проигрывает.
 type sound struct {
@@ -34,6 +44,7 @@ type dialogs struct {
 type soundInfo struct {
 	ID           string  `json:"id"`
 	OriginalName string  `json:"originalName"`
+	CreatedAt    string  `json:"createdAt"`
 	IsProcessed  bool    `json:"isProcessed"`
 	Error        *string `json:"error"`
 }
@@ -78,19 +89,65 @@ func (d *dialogs) upload(ctx context.Context, path string) (string, error) {
 	return info.ID, nil
 }
 
-func (d *dialogs) find(ctx context.Context, name string) (*soundInfo, error) {
-	var list struct {
+func (d *dialogs) list(ctx context.Context) ([]soundInfo, error) {
+	var reply struct {
 		Sounds []soundInfo `json:"sounds"`
 	}
-	if err := d.call(ctx, http.MethodGet, "", nil, "", &list); err != nil {
+	err := d.call(ctx, http.MethodGet, "", nil, "", &reply)
+	return reply.Sounds, err
+}
+
+func (d *dialogs) find(ctx context.Context, name string) (*soundInfo, error) {
+	sounds, err := d.list(ctx)
+	if err != nil {
 		return nil, err
 	}
-	for i, s := range list.Sounds {
+	for i, s := range sounds {
 		if s.OriginalName == name && s.Error == nil {
-			return &list.Sounds[i], nil
+			return &sounds[i], nil
 		}
 	}
 	return nil, nil
+}
+
+// clean удаляет звуки say, кроме keepSounds самых новых и звука inUse, который нужен последней фразе.
+func (d *dialogs) clean(ctx context.Context, inUse string) (own, deleted int, err error) {
+	sounds, err := d.list(ctx)
+	if err != nil {
+		return 0, 0, fmt.Errorf("список звуков: %w", err)
+	}
+	type dated struct {
+		id string
+		at time.Time
+	}
+	var mine []dated
+	for _, s := range sounds {
+		if !ownSound.MatchString(s.OriginalName) {
+			continue
+		}
+		at, err := time.Parse(time.RFC3339, s.CreatedAt)
+		if err != nil {
+			return 0, 0, fmt.Errorf("дата звука %s, ничего не удалено: %w", s.ID, err)
+		}
+		mine = append(mine, dated{s.ID, at})
+	}
+	slices.SortFunc(mine, func(a, b dated) int { return b.at.Compare(a.at) })
+	for _, s := range mine[min(keepSounds, len(mine)):] {
+		if s.id == inUse {
+			continue
+		}
+		var reply struct {
+			Result string `json:"result"`
+		}
+		if err := d.call(ctx, http.MethodDelete, "/"+url.PathEscape(s.id), nil, "", &reply); err != nil {
+			return len(mine), deleted, fmt.Errorf("удаление звука %s, до него удалено %d: %w", s.id, deleted, err)
+		}
+		if reply.Result != "ok" {
+			return len(mine), deleted, fmt.Errorf("удаление звука %s: ответ %q", s.id, reply.Result)
+		}
+		deleted++
+	}
+	return len(mine), deleted, nil
 }
 
 func (d *dialogs) get(ctx context.Context, id string) (*soundInfo, error) {
