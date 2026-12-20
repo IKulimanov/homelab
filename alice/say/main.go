@@ -2,6 +2,7 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"flag"
@@ -19,6 +20,8 @@ import (
 
 // Озвучка длинной фразы идёт десятки секунд.
 const timeout = 2 * time.Minute
+
+const settingsFile = ".env"
 
 func main() {
 	ctx, cancel := context.WithTimeout(context.Background(), timeout)
@@ -129,12 +132,13 @@ func setting(home, key string) (string, error) {
 	if v := os.Getenv(key); v != "" {
 		return v, nil
 	}
-	path := filepath.Join(home, ".env")
-	f, err := envfile.Read(path)
+	path := filepath.Join(home, settingsFile)
+	data, err := os.ReadFile(path)
 	if err != nil {
 		return "", fmt.Errorf("настройки say: %w", err)
 	}
-	v, _ := f.Get(key)
+	// envfile рассчитан на файлы Linux, а Блокнот и PowerShell пишут \r\n.
+	v, _ := envfile.Parse(bytes.ReplaceAll(data, []byte("\r\n"), []byte("\n"))).Get(key)
 	if v == "" {
 		return "", fmt.Errorf("в %s нет %s, откуда его взять - в alice/.env.example", path, key)
 	}

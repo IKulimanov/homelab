@@ -6,6 +6,8 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -82,5 +84,19 @@ func TestRunReportsStoreError(t *testing.T) {
 	err := app{open: open, now: time.Now, out: io.Discard}.run(context.Background(), []string{"привет"})
 	if err == nil || !strings.Contains(err.Error(), "403") {
 		t.Errorf("ошибка %v, нужен код 403", err)
+	}
+}
+
+// Блокнот и PowerShell сохраняют файл с \r\n: лишний \r ломал заголовок с ключом.
+func TestSettingReadsWindowsFile(t *testing.T) {
+	home := t.TempDir()
+	data := "# настройки\r\nSAY_TEST_A=first\r\nSAY_TEST_B=\"second\"\r\n"
+	if err := os.WriteFile(filepath.Join(home, settingsFile), []byte(data), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for key, want := range map[string]string{"SAY_TEST_A": "first", "SAY_TEST_B": "second"} {
+		if got, err := setting(home, key); err != nil || got != want {
+			t.Errorf("%s = %q, %v, нужно %q", key, got, err, want)
+		}
 	}
 }
