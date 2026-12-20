@@ -4,6 +4,7 @@ package main
 import (
 	"context"
 	"errors"
+	"flag"
 	"fmt"
 	"net/http"
 	"os"
@@ -11,20 +12,21 @@ import (
 	"path/filepath"
 	"strings"
 	"time"
-	"unicode/utf8"
 
 	"homelab/internal/envfile"
 )
-
-// Лимит Диалогов на response.text и response.tts.
-const maxRunes = 1024
 
 const endpointKey = "DOCAPI_ENDPOINT"
 
 func main() {
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
-	if err := run(ctx, os.Args[1:], openStore, time.Now); err != nil {
+	err := run(ctx, os.Args[1:], openStore, time.Now)
+	if errors.Is(err, flag.ErrHelp) {
+		fmt.Println(usage)
+		return
+	}
+	if err != nil {
 		fmt.Fprintln(os.Stderr, "say:", err)
 		os.Exit(1)
 	}
@@ -33,21 +35,15 @@ func main() {
 
 // run открывает хранилище только после проверки текста: на неверный ввод не нужны ни сеть, ни yc.
 func run(ctx context.Context, args []string, open func(context.Context) (*docStore, error), now func() time.Time) error {
-	if len(args) != 1 {
-		return errors.New(`нужен один текст в кавычках: say "Иван, плита скучает"`)
-	}
-	text := strings.TrimSpace(args[0])
-	if text == "" {
-		return errors.New("текст пустой")
-	}
-	if n := utf8.RuneCountInString(text); n > maxRunes {
-		return fmt.Errorf("текст длиннее %d символов: %d", maxRunes, n)
+	p, err := parsePhrase(args)
+	if err != nil {
+		return err
 	}
 	store, err := open(ctx)
 	if err != nil {
 		return err
 	}
-	return store.put(ctx, phrase{Text: text, TTS: text, Voice: "alice"}, now())
+	return store.put(ctx, p, now())
 }
 
 func openStore(ctx context.Context) (*docStore, error) {
