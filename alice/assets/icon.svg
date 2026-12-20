@@ -1,0 +1,31 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="512" height="512" viewBox="0 0 512 512">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#7B5CFF"/><stop offset="1" stop-color="#3A2BC4"/>
+    </linearGradient>
+    <linearGradient id="face" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#FFE45C"/><stop offset="1" stop-color="#FFB83D"/>
+    </linearGradient>
+  </defs>
+  <rect width="512" height="512" fill="url(#bg)"/>
+  <!-- звуковые волны -->
+  <g fill="none" stroke="#FFFFFF" stroke-width="14" stroke-linecap="round">
+    <path d="M384 206 C408 236 408 290 384 320"/>
+    <path d="M418 176 C456 222 456 304 418 350"/>
+    <path d="M128 206 C104 236 104 290 128 320"/>
+    <path d="M94 176 C56 222 56 304 94 350"/>
+  </g>
+  <!-- голова -->
+  <circle cx="256" cy="263" r="110" fill="url(#face)"/>
+  <!-- хохолок -->
+  <path d="M236 158 C228 128 246 112 262 120 C250 128 252 142 264 152 Z" fill="#FFB83D"/>
+  <!-- глаза с прищуром: довольный -->
+  <path d="M206 240 C214 226 232 226 240 240" fill="none" stroke="#2B1F5C" stroke-width="11" stroke-linecap="round"/>
+  <path d="M272 240 C280 226 298 226 306 240" fill="none" stroke="#2B1F5C" stroke-width="11" stroke-linecap="round"/>
+  <!-- щёки -->
+  <circle cx="196" cy="282" r="15" fill="#FF8A5C" opacity="0.55"/>
+  <circle cx="316" cy="282" r="15" fill="#FF8A5C" opacity="0.55"/>
+  <!-- рот: говорит -->
+  <ellipse cx="256" cy="304" rx="34" ry="28" fill="#2B1F5C"/>
+  <ellipse cx="256" cy="318" rx="20" ry="11" fill="#FF6B6B"/>
+</svg></body></html>
